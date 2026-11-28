@@ -70,28 +70,55 @@ To use a host folder instead of a named volume, replace `backend-data:` in the `
 - Port in use: set `CNC_DASHBOARD_HOST_PORT` / `CNC_BACKEND_HOST_PORT`.
 - No camera video in the container: test the RTSP URL from the container: `docker compose exec backend python -c "import cv2,sys;c=cv2.VideoCapture(sys.argv[1]);print(c.isOpened())" 'rtsp://...'`.
 
-## GitLab Container Registry
-Project: `https://gitlab.com/new-era-machine-group/CNC_Detection` (from your git remote `gitlab`).
-Registry image: `registry.gitlab.com/new-era-machine-group/cnc_detection` (registry paths are lowercase).
-Container Registry must be enabled for the project and you need at least Developer role to push. Neither has been checked.
-
+## Build locally
 ```bash
-# login: use a personal/project access token with read_registry + write_registry (or a deploy token); never your password
-echo "$GITLAB_TOKEN" | docker login registry.gitlab.com -u <your-gitlab-username> --password-stdin
-
-docker compose build
-docker tag registry.gitlab.com/new-era-machine-group/cnc_detection:latest registry.gitlab.com/new-era-machine-group/cnc_detection:$(git rev-parse --short HEAD)
-docker push registry.gitlab.com/new-era-machine-group/cnc_detection:latest
-docker push registry.gitlab.com/new-era-machine-group/cnc_detection:$(git rev-parse --short HEAD)
+docker compose build                     # CPU image, tagged cnc-detection:latest
+TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 docker compose build   # CUDA image (see GPU section)
+docker compose up -d                     # run it (see "Build and run" above)
 ```
-`.gitlab-ci.yml` does this automatically on pushes to `main` (kaniko, using GitLab's built-in `CI_REGISTRY_*` variables, no secrets
-in the file). A manual `build-gpu` job builds the CUDA variant (`-cu121` tags).
 
-### On another computer
+## GitHub Container Registry (GHCR)
+The workflow `.github/workflows/docker-build.yml` builds the image on every push to `main` and publishes it to
+`ghcr.io/<owner>/<repository>` (your GitHub owner and repository name, lowercase; the workflow derives them itself).
+It logs in with the built-in `GITHUB_TOKEN` and needs only `contents: read` and `packages: write`; there are no secrets to add.
+
+| Image tag | Built by | Contents |
+|---|---|---|
+| `<short commit SHA>`, `latest` | every push to `main`, or Actions > Docker build > Run workflow > `cpu` | CPU torch |
+| `<short commit SHA>-cu121`, `latest-cu121` | Actions > Docker build > Run workflow > `cuda` (manual only) | CUDA 12.1 torch |
+
+Repository **Settings > Actions > General > Workflow permissions** must allow workflows to run; the workflow requests its own
+package-write permission. The first run creates the package; the image is labelled with the repository so GitHub links the package to it.
+
+### Authenticate with GHCR
+Needed to pull a **private** package, or to push by hand. Create a personal access token (classic) with `read:packages`
+(pull) or `write:packages` (push) at GitHub > Settings > Developer settings > Personal access tokens. Never commit it.
 ```bash
-git clone https://gitlab.com/new-era-machine-group/CNC_Detection.git && cd CNC_Detection
-docker login registry.gitlab.com            # access token with read_registry
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
+```
+
+### Pull and run on another computer
+```bash
+git clone https://github.com/<owner>/<repository>.git && cd <repository>
 cp .env.example .env
+# in .env set:  CNC_IMAGE=ghcr.io/<owner>/<repository>   (lowercase)   and optionally CNC_TAG=<short SHA> to pin a version
 mkdir -p cnc_backend/models && sudo chown -R 1000:1000 cnc_backend/models   # then copy your .pt weights in
-docker compose pull && docker compose up -d
+docker login ghcr.io -u <your-github-username>     # not needed once the package is public
+docker compose pull
+docker compose up -d
+```
+For the CUDA image use `CNC_TAG=latest-cu121` and the GPU override file (see GPU section).
+
+### Make the package public (team can pull without logging in)
+A package linked to a repository inherits that repository's access permissions, but not its visibility, so a package from a private
+repository starts private. To publish it: GitHub > your profile (or organization) > **Packages** > open the package >
+**Package settings** > Danger Zone > **Change visibility** > Public, then type the package name to confirm. Public container images
+can be pulled anonymously. GitHub's documentation states that a package cannot be made private again once it is public, so be sure
+the image contains nothing you want to keep private (this project's image contains the code but no model weights, data or secrets).
+Organizations can restrict who may change package visibility.
+
+### Push by hand (optional)
+```bash
+docker tag cnc-detection:latest ghcr.io/<owner>/<repository>:latest
+docker push ghcr.io/<owner>/<repository>:latest
 ```

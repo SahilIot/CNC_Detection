@@ -5,7 +5,7 @@
 name: ${COMPOSE_PROJECT_NAME:-cnc-detection}
 
 x-app: &app
-  image: ${CNC_IMAGE:-registry.gitlab.com/new-era-machine-group/cnc_detection}:${CNC_TAG:-latest}
+  image: ${CNC_IMAGE:-cnc-detection}:${CNC_TAG:-latest}
   build:
     context: .
     args:

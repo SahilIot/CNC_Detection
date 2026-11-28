@@ -1,7 +1,6 @@
 # Keep the build context small and free of secrets, data and weights.
 .git
 .github
-.gitlab-ci.yml
 .venv
 venv
 env

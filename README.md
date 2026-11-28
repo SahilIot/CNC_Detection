@@ -163,7 +163,7 @@ docker compose up --build -d
 Open <http://localhost:8000>. The dashboard reaches the backend using the
 internal Compose address `http://backend:9001`; the backend API is published
 only on `127.0.0.1:9001` on the host. Full Docker instructions (GPU, USB cameras,
-persistent data, GitLab Container Registry): see [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md). The dashboard is published on port
+persistent data, GitHub Container Registry): see [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md). The dashboard is published on port
 `8000` on all host interfaces, so restrict LAN access with the host firewall
 when needed.
 
