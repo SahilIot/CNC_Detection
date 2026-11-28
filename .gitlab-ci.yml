@@ -1,0 +1,41 @@
+# Builds the CNC Detection image and pushes it to this project's GitLab Container Registry on every push to main.
+# Uses only GitLab's predefined variables (CI_REGISTRY, CI_REGISTRY_IMAGE, CI_REGISTRY_USER, CI_REGISTRY_PASSWORD,
+# CI_COMMIT_SHORT_SHA): nothing secret is written in this file.
+# Requirements you must check in GitLab (not assumed): Container Registry enabled (Settings > General > Visibility),
+# and a runner that can run Docker images (the shared gitlab.com runners can). Kaniko needs no privileged mode.
+stages: [build]
+
+.kaniko:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:debug
+    entrypoint: [""]
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - >
+      printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY"
+      "$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')" > /kaniko/.docker/config.json
+
+build-cpu:
+  extends: .kaniko
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - >
+      /kaniko/executor --context "$CI_PROJECT_DIR" --dockerfile "$CI_PROJECT_DIR/Dockerfile"
+      --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+      --destination "$CI_REGISTRY_IMAGE:latest"
+
+# Optional CUDA image, started by hand from the pipeline page (large; only if you run NVIDIA GPUs).
+build-gpu:
+  extends: .kaniko
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+  script:
+    - >
+      /kaniko/executor --context "$CI_PROJECT_DIR" --dockerfile "$CI_PROJECT_DIR/Dockerfile"
+      --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
+      --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA-cu121"
+      --destination "$CI_REGISTRY_IMAGE:latest-cu121"

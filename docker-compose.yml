@@ -1,45 +1,65 @@
+# CNC Detection: backend (AI + cameras) and dashboard. See DOCKER_DEPLOYMENT.md.
+#   docker compose build | up -d | ps | logs -f | down      (down keeps your data: never use -v unless you mean it)
+# GPU:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+# USB camera:  add  -f docker-compose.usb-camera.yml
+name: ${COMPOSE_PROJECT_NAME:-cnc-detection}
+
+x-app: &app
+  image: ${CNC_IMAGE:-registry.gitlab.com/new-era-machine-group/cnc_detection}:${CNC_TAG:-latest}
+  build:
+    context: .
+    args:
+      TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+  init: true
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
 services:
   backend:
-    build: .
-    image: cnc-detection:latest
+    <<: *app
     working_dir: /app/cnc_backend
-    command: uvicorn monitoring.api:app --host 0.0.0.0 --port 9000
+    command: ["uvicorn", "monitoring.api:app", "--host", "0.0.0.0", "--port", "${CNC_BACKEND_PORT:-9001}"]
+    environment:
+      LEARNING_DATA_DIR: /app/cnc_backend/data/learning
     ports:
-      - "127.0.0.1:9000:9000"
-    env_file:
-      - path: .env
-        required: false
-      - path: cnc_backend/.env
-        required: false
+      # Only this machine: the dashboard reaches the backend over the compose network (http://backend:PORT).
+      - "127.0.0.1:${CNC_BACKEND_HOST_PORT:-9001}:${CNC_BACKEND_PORT:-9001}"
     volumes:
-      - ./cnc_backend/models:/app/cnc_backend/models:ro
-      - ./cnc_backend/data/outputs:/app/cnc_backend/data/outputs
+      - backend-data:/app/cnc_backend/data                 # outputs, events, zones, learning DB + images, videos
+      - ${CNC_MODELS_DIR:-./cnc_backend/models}:/app/cnc_backend/models   # weights + model registry (read AND written)
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=5)"
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${CNC_BACKEND_PORT:-9001}/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
+      start_period: 90s
 
   dashboard:
-    build: .
-    image: cnc-detection:latest
+    <<: *app
     working_dir: /app/cnc_frontend
-    command: uvicorn web.app:app --host 0.0.0.0 --port 8000
+    command: ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8000"]
     depends_on:
       backend:
         condition: service_healthy
     environment:
-      CNC_BACKEND_URL: http://backend:9000
+      CNC_BACKEND_URL: http://backend:${CNC_BACKEND_PORT:-9001}   # the service name, never 127.0.0.1
       CNC_DATABASE_PATH: /data/cnc.sqlite3
     ports:
-      - "8000:8000"
+      - "${CNC_DASHBOARD_BIND:-0.0.0.0}:${CNC_DASHBOARD_HOST_PORT:-8000}:8000"
     volumes:
-      - frontend-data:/data
+      - dashboard-data:/data                               # machines, camera list, settings
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/static/realtime.js', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
 volumes:
-  frontend-data:
+  backend-data:
+  dashboard-data:

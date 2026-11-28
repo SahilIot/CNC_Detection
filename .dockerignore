@@ -1,14 +1,22 @@
+# Keep the build context small and free of secrets, data and weights.
 .git
+.github
+.gitlab-ci.yml
 .venv
 venv
+env
+node_modules
 __pycache__
 **/__pycache__
 *.py[cod]
-*.pyo
-*.pyd
 .env
 .env.*
 !.env.example
+_backup_*
+**/tests
+docs
+*.md
+!requirements.txt
 *.pt
 *.pth
 *.onnx
@@ -19,7 +27,10 @@ __pycache__
 *.mkv
 *.wmv
 *.sqlite3
+*.sqlite3-*
 *.db
 *.log
-cnc_backend/data/outputs/
-cnc_backend/data/videos/
+cnc_backend/data
+cnc_backend/models
+cnc_backend/.env
+cnc_frontend/.env

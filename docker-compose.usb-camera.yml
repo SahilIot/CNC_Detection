@@ -1,0 +1,8 @@
+# Optional USB camera (/dev/video*). RTSP/network cameras need none of this.
+# Not privileged: only the listed device node is passed through. Adjust the device to your camera.
+services:
+  backend:
+    devices:
+      - /dev/video0:/dev/video0
+    group_add:
+      - "${VIDEO_GID:-44}"      # numeric gid of the host's 'video' group:  getent group video | cut -d: -f3

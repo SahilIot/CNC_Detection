@@ -1,0 +1,12 @@
+# Optional NVIDIA GPU. Needs the NVIDIA driver + NVIDIA Container Toolkit on the host, and an image built with a CUDA
+# torch:  TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 docker compose build
+# The default (CPU) setup works without this file.
+services:
+  backend:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
