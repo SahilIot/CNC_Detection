@@ -45,7 +45,7 @@ class MonitoringManager:
             except (json.JSONDecodeError, UnicodeDecodeError):
                 detail = str(exc)
             raise RuntimeError(f"CNC backend request failed: {detail}") from exc
-        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (OSError, json.JSONDecodeError) as exc:  # URLError, timeouts, connection resets
             raise RuntimeError(f"CNC backend request failed: {exc}") from exc
 
     @staticmethod

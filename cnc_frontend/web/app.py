@@ -1,30 +1,33 @@
+import logging
 import re
 from io import BytesIO
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import FastAPI, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from database.db import (init_db, list_machines, get_machine, create_machine, set_active,
-    update_machine_settings, recent_events, add_event,
+    update_machine_settings,
     delete_machine as delete_machine_record,
 )
 
 from monitoring.adapter import MonitoringManager
+from realtime import BackendRelay, create_realtime_router
+from web.learning import router as learning_router
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 app = FastAPI(title="CNC Monitoring Dashboard")
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 manager = MonitoringManager()
+app.include_router(learning_router)
 
 def machine_names_by_camera(machines):
     return {
@@ -39,6 +42,14 @@ def add_machine_names_to_events(events, machine_names):
             "Unregistered machine",
         )
     return events
+
+# Real-time status: one WebSocket to the backend, fanned out to every open dashboard
+# at /ws. Replaces the per-machine status polling the pages used to do.
+relay = BackendRelay(
+    manager.backend_url,
+    machine_names=lambda: machine_names_by_camera(list_machines()),
+)
+app.include_router(create_realtime_router(relay))
 
 def excel_text(value):
     text = "" if value is None else str(value)
@@ -113,17 +124,30 @@ def backend_stream(path: str):
     request = UrlRequest(f"{manager.backend_url}{quote(path, safe='/%')}")
     try:
         response = urlopen(request, timeout=10)
-    except (HTTPError, URLError) as exc:
+    except OSError as exc:  # HTTPError, URLError, connection resets
         raise HTTPException(502, f"CNC backend stream unavailable: {exc}") from exc
     try:
-        while chunk := response.read(64 * 1024):
+        # read1 returns as soon as ANY bytes are available. read(n) would block until n bytes had
+        # arrived, which holds the tail of every video frame back until the next frame shows up.
+        while chunk := response.read1(64 * 1024):
             yield chunk
+    except OSError:
+        pass  # backend stopped sending (camera stopped, restart, timeout): end the stream
     finally:
         response.close()
 
 @app.on_event("startup")
 def startup():
     init_db()
+
+@app.on_event("startup")
+async def start_realtime():
+    relay.start()
+    logging.getLogger("uvicorn.error").info("Realtime: dashboard WebSocket ready at /ws (relaying %s)", relay.url)
+
+@app.on_event("shutdown")
+async def stop_realtime():
+    await relay.stop()
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
@@ -205,22 +229,10 @@ async def add_machine(request: Request, name: str = Form(...),
             )))
         except (TypeError, ValueError) as exc:
             raise HTTPException(400, f"Invalid limit for zone {index}") from exc
-    machine_id = create_machine(
+    create_machine(
         name.strip(), rtsp_url.strip(), max_persons, multiple_limit_seconds,
         absence_limit_seconds, zone_limits,
     )
-    return RedirectResponse(url=f"/", status_code=303)
-
-@app.post("/machines/{machine_id}/start")
-def start_machine(machine_id: int):
-    machine = get_machine(machine_id)
-    if not machine:
-        raise HTTPException(404, "Machine not found")
-    try:
-        raise HTTPException(400, "Use the dashboard zone editor before starting monitoring")
-    except RuntimeError as exc:
-        raise HTTPException(502, str(exc)) from exc
-    set_active(machine_id, True)
     return RedirectResponse(url="/", status_code=303)
 
 @app.post("/machines/{machine_id}/start-monitoring")
@@ -234,7 +246,10 @@ async def start_monitoring(machine_id: int, request: Request):
         raise HTTPException(400, "Zones must be an array")
     if not zones:
         try:
-            manager.start(machine)
+            # manager.* is a blocking HTTP call to the backend (loading models, opening the camera can
+            # take many seconds). Run it in a worker thread: on the event loop it froze every
+            # WebSocket, heartbeat and video proxy of this dashboard for the whole duration.
+            await run_in_threadpool(manager.start, machine)
         except RuntimeError as exc:
             raise HTTPException(502, str(exc)) from exc
         set_active(machine_id, True)
@@ -257,7 +272,7 @@ async def start_monitoring(machine_id: int, request: Request):
             zone_limits,
         )
         machine["zone_limits"] = zone_limits
-        manager.start_with_zones(machine, zones)
+        await run_in_threadpool(manager.start_with_zones, machine, zones)
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
     set_active(machine_id, True)
@@ -296,8 +311,8 @@ async def save_machine_zones(machine_id: int, request: Request):
     if not isinstance(zones, list) or not 1 <= len(zones) <= 20:
         raise HTTPException(400, "Number of zones must be between 1 and 20")
     try:
-        manager.save_zones(machine_id, zones)
-        runtime = manager.status(machine_id)
+        await run_in_threadpool(manager.save_zones, machine_id, zones)
+        runtime = await run_in_threadpool(manager.status, machine_id)
         zone_limits = machine.get("zone_limits", {})
         zone_limits = {
             f"zone_{index}": max(0, min(50, int(
@@ -314,7 +329,7 @@ async def save_machine_zones(machine_id: int, request: Request):
         )
         machine["zone_limits"] = zone_limits
         if runtime.get("running"):
-            manager.start_with_zones(machine, zones)
+            await run_in_threadpool(manager.start_with_zones, machine, zones)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
@@ -354,9 +369,9 @@ async def update_settings( request: Request,
         zone_limits,
     )
     
-    if manager.status(machine_id)["running"]:
-        manager.stop(machine_id)
-        manager.start(get_machine(machine_id))
+    if (await run_in_threadpool(manager.status, machine_id))["running"]:
+        await run_in_threadpool(manager.stop, machine_id)
+        await run_in_threadpool(manager.start, get_machine(machine_id))
     return RedirectResponse(url="/", status_code=303)
 
 @app.post("/machines/{machine_id}/stop")
@@ -379,12 +394,6 @@ def delete_machine(machine_id: int):
         raise HTTPException(404, "Machine not found")
     return RedirectResponse(url="/", status_code=303)
 
-@app.get("/api/machines/{machine_id}/status")
-def machine_status(machine_id: int):
-    if not get_machine(machine_id):
-        raise HTTPException(404, "Machine not found")
-    return manager.status(machine_id)
-
 @app.post("/api/camera-credentials")
 def save_credentials(rtsp_url: str = Form(...), username: str = Form(...), password: str = Form(...)):
     from database.db import save_camera_credentials
@@ -400,6 +409,7 @@ def machine_stream(camera_id: str):
     return StreamingResponse(
         backend_stream(f"/detection/{camera_id}/stream"),
         media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "X-Accel-Buffering": "no"},
     )
 
 @app.get("/backend/outputs/{file_path:path}")

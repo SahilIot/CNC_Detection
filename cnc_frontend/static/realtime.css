@@ -1,0 +1,29 @@
+/* Connection indicator for the real-time status stream (see realtime.js). */
+[data-rt-indicator] .live-dot { transition: background .2s; }
+[data-rt-indicator][data-state="connected"] .live-dot { background: var(--success); }
+[data-rt-indicator][data-state="connecting"] .live-dot,
+[data-rt-indicator][data-state="reconnecting"] .live-dot {
+  background: #f59e0b; animation: rt-blink 1s infinite;
+}
+[data-rt-indicator][data-state="disconnected"] .live-dot { background: #ef4444; animation: none; box-shadow: none; }
+[data-rt-indicator][data-state="disconnected"] { border-color: rgba(239, 68, 68, .55); color: #fecaca; }
+@keyframes rt-blink { 50% { opacity: .25; } }
+
+/* Camera stream dropped but the machine is still monitoring. */
+.status.camera-lost { color: #fbbf24; }
+body[data-backend="offline"] .machines-table tbody,
+body[data-backend="offline"] .zone-statuses { opacity: .55; }
+.event-live-new { animation: rt-flash 2.5s ease-out; }
+@keyframes rt-flash { from { background: rgba(245, 158, 11, .25); } to { background: transparent; } }
+
+/* Optional diagnostics panel (diagnostics.js): Shift+D or ?diag=1 */
+.cnc-diag { position: fixed; right: 12px; bottom: 12px; z-index: 9999; max-width: min(92vw, 880px);
+  background: rgba(15, 23, 42, .94); color: #e2e8f0; border: 1px solid #334155; border-radius: 8px;
+  padding: 8px 10px; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+.cnc-diag .diag-title { font-weight: 600; display: flex; justify-content: space-between; margin-bottom: 4px; }
+.cnc-diag button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; }
+.cnc-diag table { border-collapse: collapse; margin-top: 4px; width: 100%; }
+.cnc-diag th, .cnc-diag td { padding: 1px 8px 1px 0; text-align: left; white-space: nowrap; }
+.cnc-diag th { color: #94a3b8; font-weight: 500; }
+.cnc-diag .ok { color: #4ade80; } .cnc-diag .warn { color: #fbbf24; } .cnc-diag .bad { color: #f87171; }
+.cnc-diag .diag-note { color: #64748b; margin-top: 4px; font-size: 11px; }

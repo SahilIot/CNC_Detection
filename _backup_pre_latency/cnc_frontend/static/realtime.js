@@ -1,0 +1,179 @@
+/* Real-time status client (WebSocket).
+ *
+ * One connection per page: a second <script> include or a re-run of page code
+ * reuses window.CNCRealtime instead of opening another socket.
+ *
+ *   CNCRealtime.on("person_detection", msg => ...)   // one event type
+ *   CNCRealtime.on("*", msg => ...)                  // everything
+ *   CNCRealtime.onStatus((state, info) => ...)       // connected | reconnecting | disconnected
+ *   CNCRealtime.requestSnapshot()
+ *
+ * On every (re)connect the server sends a full "snapshot" message first, so
+ * the page can rebuild its state and never shows stale data after a drop.
+ */
+(function () {
+  "use strict";
+  if (window.CNCRealtime) return;
+
+  var BACKOFF_MIN_MS = 1000;
+  var BACKOFF_MAX_MS = 30000;
+  var STALE_AFTER_MS = 45000;       // server heartbeats every 15 s; silence this long = dead link
+  var DISCONNECTED_AFTER_ATTEMPTS = 4;
+
+  var handlers = {};
+  var statusHandlers = [];
+  var socket = null;
+  var state = "connecting";
+  var info = { backend: true, attempt: 0, nextRetryMs: 0 };
+  var attempts = 0;
+  var retryTimer = null;
+  var neverOpened = 0;
+  var lastMessageAt = 0;
+  var pageClosing = false;
+
+  var LABELS = { connected: "Connected", connecting: "Connecting…",
+                 reconnecting: "Reconnecting…", disconnected: "Disconnected" };
+
+  function paintIndicators() {
+    var offlineBackend = state === "connected" && info.backend === false;
+    var shown = offlineBackend ? "disconnected" : state;
+    var label = offlineBackend ? "Disconnected" : LABELS[state];
+    var title = offlineBackend
+      ? "Dashboard is reachable but the CNC backend is offline"
+      : state === "connected" ? "Live updates are being pushed to this page"
+      : "Live updates paused; retrying automatically";
+    document.querySelectorAll("[data-rt-indicator]").forEach(function (el) {
+      el.dataset.state = shown;
+      el.title = title;
+      var text = el.querySelector("[data-rt-label]");
+      if (text) text.textContent = label;
+    });
+    if (document.body) document.body.dataset.backend = offlineBackend ? "offline" : "online";
+  }
+
+  function setState(next) {
+    if (next === state) { paintIndicators(); return; }
+    state = next;
+    paintIndicators();
+    statusHandlers.slice().forEach(function (fn) { try { fn(state, info); } catch (e) { console.error(e); } });
+  }
+
+  function dispatch(message) {
+    [message.type, "*"].forEach(function (key) {
+      (handlers[key] || []).slice().forEach(function (fn) {
+        try { fn(message); } catch (e) { console.error("realtime handler failed", e); }
+      });
+    });
+  }
+
+  function onMessage(event) {
+    lastMessageAt = Date.now();
+    var message;
+    try { message = JSON.parse(event.data); } catch (e) { return; }
+    if (!message || !message.type) return;
+    if (message.type === "snapshot") {
+      info.backend = message.data ? message.data.backend_connected !== false : true;
+      paintIndicators();
+    } else if (message.type === "backend_status") {
+      info.backend = !!(message.data && message.data.connected);
+      paintIndicators();
+    }
+    if (message.type === "heartbeat" || message.type === "pong") return;
+    dispatch(message);
+  }
+
+  function scheduleReconnect() {
+    if (pageClosing || retryTimer) return;
+    // Exponential backoff with jitter: 1s, 2s, 4s ... capped at 30s.
+    var ceiling = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * Math.pow(2, attempts));
+    var delay = Math.round(ceiling / 2 + Math.random() * ceiling / 2);
+    attempts += 1;
+    info.attempt = attempts;
+    info.nextRetryMs = delay;
+    setState(attempts >= DISCONNECTED_AFTER_ATTEMPTS || navigator.onLine === false ? "disconnected" : "reconnecting");
+    retryTimer = setTimeout(function () { retryTimer = null; open(); }, delay);
+  }
+
+  function open() {
+    if (pageClosing) return;
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+    var url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    var ws;
+    try { ws = new WebSocket(url); } catch (e) { scheduleReconnect(); return; }
+    socket = ws;
+    var opened = false;
+    ws.onopen = function () {
+      if (socket !== ws) return;
+      opened = true; neverOpened = 0;
+      attempts = 0; info.attempt = 0; info.nextRetryMs = 0;
+      lastMessageAt = Date.now();
+      setState("connected");          // the server now sends a snapshot
+    };
+    ws.onmessage = function (event) { if (socket === ws) onMessage(event); };
+    ws.onclose = function (event) {
+      if (socket !== ws) return;
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;   // release the dead socket
+      socket = null;
+      if (!opened) {
+        neverOpened += 1;
+        if (neverOpened === 3 && window.console) {
+          console.warn("[CNCRealtime] " + url + " was refused " + neverOpened + " times before opening. " +
+            "If the server log shows 'WebSocket /ws 403', restart the dashboard and backend so they run the " +
+            "current code; if the page is opened through a proxy/alias, set CNC_WS_ALLOWED_ORIGINS.");
+        }
+      }
+      if (event && event.code === 1008) {
+        // Policy refusal (origin not allowed): fast retries cannot succeed, so wait the maximum.
+        attempts = Math.max(attempts, 5);
+      }
+      scheduleReconnect();
+    };
+    ws.onerror = function () { /* onclose follows and schedules the retry */ };
+  }
+
+  function reconnectNow() {
+    if (pageClosing) return;
+    if (socket && socket.readyState <= WebSocket.OPEN) return;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    attempts = 0;
+    open();
+  }
+
+  // Detect half-open links (laptop sleep, Wi-Fi switch) that never fire onclose.
+  setInterval(function () {
+    if (socket && socket.readyState === WebSocket.OPEN && Date.now() - lastMessageAt > STALE_AFTER_MS) {
+      try { socket.close(); } catch (e) { /* ignore */ }
+    }
+  }, 10000);
+
+  window.addEventListener("online", reconnectNow);
+  window.addEventListener("offline", function () { if (socket) { try { socket.close(); } catch (e) {} } setState("disconnected"); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) reconnectNow(); });
+  // Close cleanly on navigation so the server frees the connection immediately;
+  // reopen if the page comes back from the back/forward cache.
+  window.addEventListener("pagehide", function () {
+    pageClosing = true;
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    if (socket) { try { socket.close(1000); } catch (e) {} }
+  });
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) { pageClosing = false; reconnectNow(); }
+  });
+
+  window.CNCRealtime = {
+    on: function (type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
+    onStatus: function (fn) { statusHandlers.push(fn); fn(state, info); },
+    status: function () { return state; },
+    requestSnapshot: function () {
+      if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "snapshot_request" }));
+    },
+    connect: open
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { paintIndicators(); open(); });
+  } else {
+    paintIndicators();
+    open();
+  }
+})();

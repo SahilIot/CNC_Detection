@@ -1,0 +1,1417 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CNC Monitoring Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css?v=compact-20261008">
+  <link rel="stylesheet" href="/static/realtime.css">
+  <script src="/static/realtime.js"></script>
+
+  <style>
+    /* Keep the canvas precisely aligned with the camera image. */
+    .zone-canvas-wrap {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+    }
+
+    /* Shrink-wrap the image so the canvas overlay matches it exactly. */
+    .zone-image-layer {
+      position: relative;
+      width: fit-content;
+      max-width: 100%;
+      margin: 0 auto;
+      overflow: hidden;
+      line-height: 0;
+    }
+
+    /* Cap the image height so the Draw / Finish / Start buttons always stay
+       on screen, even for tall (4:3) cameras on short laptop screens. */
+    #zone-preview {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100%;
+      max-height: calc(100vh - 340px);
+      max-height: calc(100dvh - 340px);
+      min-height: 200px;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    #zone-canvas {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    #zone-canvas.drawing {
+      cursor: crosshair;
+    }
+
+    .zone-canvas-wrap > #draw-zone {
+      display: block;
+      margin-top: 12px;
+    }
+
+    #draw-zone.active {
+      opacity: 0.8;
+    }
+
+    #zone-progress {
+      white-space: pre-line;
+    }
+  </style>
+</head>
+
+<body>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/></svg>
+        </div>
+        <div>
+          <h1>CNC Dashboard</h1>
+          <p>Admin control dashboard &bull; RTSP cameras</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="live-indicator" data-rt-indicator data-state="connecting"><span class="live-dot"></span><span data-rt-label>Connecting&hellip;</span></span>
+        <a href="/ai-models" class="btn secondary" title="AI Model Management (administrators)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+          AI Models
+        </a>
+        <button type="button" id="open-add-machine" class="btn btn-primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          Add Machine
+        </button>
+      </div>
+    </header>
+
+    {% set ns = namespace(running=0, violating=0) %}
+    {% for m in machines %}
+      {% if m.runtime.running %}{% set ns.running = ns.running + 1 %}{% endif %}
+      {% if m.runtime.zones|selectattr('violation.active')|list|length > 0 %}{% set ns.violating = ns.violating + 1 %}{% endif %}
+    {% endfor %}
+
+    <section class="stats" aria-label="Summary">
+      <div class="stat-card">
+        <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+        <div><div class="stat-value" data-stat="total">{{ machines|length }}</div><div class="stat-label">Machines</div></div>
+      </div>
+      <div class="stat-card ok">
+        <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></svg></div>
+        <div><div class="stat-value" data-stat="running">{{ ns.running }}</div><div class="stat-label">Monitoring now</div></div>
+      </div>
+      <div class="stat-card bad {{ 'is-alert' if ns.violating else '' }}" data-stat-card="violations">
+        <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg></div>
+        <div><div class="stat-value" data-stat="violations">{{ ns.violating }}</div><div class="stat-label">Active violations</div></div>
+      </div>
+      <div class="stat-card warn">
+        <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+        <div><div class="stat-value" data-stat="events">{{ events|length }}</div><div class="stat-label">Events logged</div></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Machines</h2>
+          <p class="panel-sub">Open a machine to see its live video, zones and settings.</p>
+        </div>
+        <span class="count-badge">{{ machines|length }} registered</span>
+      </div>
+
+      {% if machines %}
+      <div class="table-wrap">
+        <table class="machines-table">
+          <thead>
+            <tr>
+              <th>Preview</th>
+              <th>Machine</th>
+              <th>Zones &middot; present / allowed</th>
+              <th>Violation</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+
+          <tbody>
+          {% for machine in machines %}
+          {% set zone_count = machine.zone_limits|length or machine.runtime.zones|length or 1 %}
+          {% set has_violation = machine.runtime.zones|selectattr('violation.active')|list|length > 0 %}
+
+          <tr data-machine-id="{{ machine.id }}">
+            <td>
+              <a class="preview-link" href="/machines/{{ machine.id }}/monitor" title="See preview" aria-label="See preview of {{ machine.name }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </a>
+            </td>
+
+            <td>
+              <div class="machine-name">{{ machine.name }}</div>
+              <span class="status {{ 'running' if machine.runtime.running else 'stopped' }}" data-running-status>{{ 'Running' if machine.runtime.running else 'Stopped' }}</span>
+            </td>
+
+            <td>
+              <div class="zone-list" data-zones data-zone-count="{{ zone_count }}">
+                {% if machine.runtime.zones %}
+                  {% for zone in machine.runtime.zones %}
+                  {% set is_active = zone.violation and zone.violation.active %}
+                  <div class="zone-line {{ 'over' if is_active else ('exceeds' if zone.present > zone.allowed else '') }}" data-zone="{{ zone.zone }}">
+                    <span class="zone-tag">Zone {{ zone.zone }}</span>
+                    <span class="zone-num"><b data-zone-present>{{ zone.present }}</b> <span>/</span> <span data-zone-allowed>{{ zone.allowed }}</span></span>
+                  </div>
+                  {% endfor %}
+                {% else %}
+                  {% for i in range(1, zone_count + 1) %}
+                  <div class="zone-line" data-zone="{{ i }}">
+                    <span class="zone-tag">Zone {{ i }}</span>
+                    <span class="zone-num"><b data-zone-present>0</b> <span>/</span> <span data-zone-allowed>{{ machine.zone_limits.get('zone_' ~ i, machine.max_persons) }}</span></span>
+                  </div>
+                  {% endfor %}
+                {% endif %}
+              </div>
+            </td>
+
+            <td>
+              <span class="violation-pill {{ 'active' if has_violation else '' }}" data-violation>{{ 'ACTIVE' if has_violation else 'OK' }}</span>
+              <span class="violation-zones" data-violation-zones>{% for z in machine.runtime.zones if z.violation and z.violation.active %}Zone {{ z.zone }}{{ ', ' if not loop.last }}{% endfor %}</span>
+            </td>
+
+            <td>
+              <div class="row-actions">
+                <form method="post"
+                      action="/machines/{{ machine.id }}/start-monitoring"
+                      data-start-form
+                      data-rtsp-url="{{ machine.rtsp_url }}"
+                      data-preview-url="/machines/{{ machine.id }}/preview"
+                      data-zone-count="{{ zone_count }}"
+                      data-zones-saved="{{ 'true' if machine.zones_saved else 'false' }}">
+                  <button class="btn-start" {% if machine.runtime.running %}disabled{% endif %} title="Start monitoring" aria-label="Start monitoring">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                  </button>
+                </form>
+
+                <form method="post" action="/machines/{{ machine.id }}/stop" data-stop-form>
+                  <button class="secondary" {% if not machine.runtime.running %}disabled{% endif %} title="Stop monitoring" aria-label="Stop monitoring">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  </button>
+                </form>
+
+                <form method="post"
+                      action="/machines/{{ machine.id }}/delete"
+                      onsubmit="return confirm('Delete this machine and its saved events?')">
+                  <button class="delete-button" title="Delete machine" aria-label="Delete machine">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+                  </button>
+                </form>
+              </div>
+            </td>
+          </tr>
+
+          {% if machine.runtime.last_error %}
+          <tr class="error-row">
+            <td></td>
+            <td colspan="4" class="error">{{ machine.runtime.last_error }}</td>
+          </tr>
+          {% endif %}
+
+          {% if machine.events %}
+          <tr class="machine-events-row">
+            <td></td>
+            <td colspan="4">
+              <details class="machine-events-details">
+                <summary>Events and violation periods &middot; {{ machine.events|length }}</summary>
+
+                {% if machine.events %}
+                <div class="machine-events">
+                  {% for event in machine.events %}
+                  <div class="machine-event">
+                    <label class="event-select">
+                      <input type="checkbox"
+                             name="event_ids"
+                             value="{{ event.event_id }}"
+                             form="delete-machine-events-{{ machine.id }}"
+                             data-event-checkbox="machine-events-{{ machine.id }}">
+                      <span class="tag">{{ event.event_type }}</span>
+                    </label>
+
+                    <small>{{ event.timestamp }}</small>
+                    <p>{{ event.details }}</p>
+
+                    {% if event.screenshot_url %}
+                    <a href="/backend{{ event.screenshot_url }}" target="_blank" rel="noopener">Open screenshot</a>
+                    {% endif %}
+                  </div>
+                  {% endfor %}
+                </div>
+                {% else %}
+                <span class="muted">No events recorded.</span>
+                {% endif %}
+
+                {% if machine.events %}
+                <label class="event-select-all">
+                  <input type="checkbox" data-select-all="machine-events-{{ machine.id }}">
+                  Select all
+                </label>
+
+                <form id="delete-machine-events-{{ machine.id }}"
+                      class="bulk-delete-form"
+                      method="post"
+                      action="/api/events/delete"
+                      onsubmit="return confirm('Delete the selected events and screenshots?')">
+                  <button class="delete-button icon-button" type="submit" title="Delete selected events" aria-label="Delete selected events">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+                    Delete selected
+                  </button>
+                </form>
+                {% endif %}
+              </details>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        <strong>No machines registered yet</strong>
+        <span>Click <b>Add Machine</b> to connect your first camera.</span>
+      </div>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Recent events</h2>
+          <p class="panel-sub">Latest violations across all machines.</p>
+        </div>
+        <div class="topbar-actions">
+          {% if events %}
+          <a href="/api/events/export.xlsx" class="btn btn-ghost btn-sm">Download Excel</a>
+          {% else %}
+          <button type="button" class="btn btn-ghost btn-sm" disabled title="No events to export">Download Excel</button>
+          {% endif %}
+          <a href="/api/events" class="btn btn-ghost btn-sm">JSON</a>
+        </div>
+      </div>
+
+      {% if events %}
+      <form id="delete-all-events"
+            class="bulk-delete-form"
+            method="post"
+            action="/api/events/delete"
+            onsubmit="return confirm('Delete all selected events and screenshots?')">
+        <label>
+          <input type="checkbox" data-select-all="all-events">
+          Select all
+        </label>
+        <button class="delete-button icon-button" type="submit" title="Delete selected events" aria-label="Delete selected events">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+          Delete selected
+        </button>
+      </form>
+      {% endif %}
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Select</th>
+              <th>CCTV time</th>
+              <th>Machine</th>
+              <th>Event</th>
+              <th>Details</th>
+              <th>Screenshot</th>
+            </tr>
+          </thead>
+
+          <tbody id="all-events-body">
+          {% for event in events %}
+          <tr>
+            <td>
+              <input type="checkbox"
+                     name="event_ids"
+                     value="{{ event.event_id }}"
+                     form="delete-all-events"
+                     data-event-checkbox="all-events">
+            </td>
+            <td>{{ event.timestamp }}</td>
+            <td>{{ event.machine_name }}</td>
+            <td><span class="tag">{{ event.event_type }}</span></td>
+            <td>
+              {{ event.details }}
+              {% if event.track_ids %}
+              <br><small>Track IDs: {{ event.track_ids }}</small>
+              {% endif %}
+            </td>
+            <td>
+              {% if event.screenshot_url %}
+              <a href="/backend{{ event.screenshot_url }}" target="_blank">Open image</a>
+              {% else %}
+              <span class="muted">Not saved</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="muted">No events yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Add machine dialog -->
+  <dialog id="add-machine-dialog" class="credentials-dialog">
+    <form method="post" action="/machines">
+      <div class="modal-head">
+        <div>
+          <h2>Add Machine</h2>
+          <p class="hint">Register a camera and set the rules used to raise violations.</p>
+        </div>
+        <button type="button" class="dialog-close" onclick="this.closest('dialog').close()" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body form-grid">
+        <div class="form-section">Camera</div>
+
+        <label>
+          Name
+          <input name="name" required placeholder="CNC Machine 01">
+        </label>
+
+        <label>
+          Url
+          <input name="rtsp_url" required placeholder="rtsp://user:password@camera-ip/stream">
+        </label>
+
+        <fieldset class="zone-drawing-fieldset">
+          <legend>Zone Drawing</legend>
+
+          <label>
+            Number of zones
+            <input name="zone_count" id="zone-count" type="number" min="1" max="20" value="1" required>
+          </label>
+
+          <div class="zone-limit-entry" id="zone-limit-entry">
+            <label>
+              Zone 1 maximum allowed people
+              <input name="zone_limit_1" type="number" min="0" max="50" value="1" required>
+            </label>
+          </div>
+
+          <p class="hint">
+            The exact zone shape is drawn on the camera image after saving.
+            Click the green &#9654; button on the new row.
+          </p>
+        </fieldset>
+
+        <div class="form-section">Alert rules</div>
+
+        <div class="span-2 triple">
+        <label>
+          Max People
+          <input name="max_persons" type="number" min="1" max="50" value="1" required>
+        </label>
+
+        <label>
+          Time (seconds)
+          <input name="multiple_limit_seconds" type="number" min="1" value="120" required>
+        </label>
+
+        <label>
+          Away Time (seconds)
+          <input name="absence_limit_seconds" type="number" min="1" value="300" required>
+        </label>
+        </div>
+      </div>
+
+      <div class="dialog-actions modal-foot">
+        <button type="button" class="secondary" data-add-cancel>Cancel</button>
+        <button type="submit">Save machine</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Camera credentials dialog -->
+  <dialog id="camera-credentials-dialog" class="credentials-dialog">
+    <form method="dialog" id="camera-credentials-form">
+      <div class="modal-head">
+        <div>
+          <h2>Camera credentials required</h2>
+          <p class="hint">
+            This camera rejected the connection without credentials.
+            They will be saved for this camera host and reused automatically.
+          </p>
+        </div>
+        <button type="button" class="dialog-close" onclick="this.closest('dialog').close()" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <label>
+          Username
+          <input name="username" autocomplete="username" required>
+        </label>
+
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+
+        <p class="error" id="credentials-error" hidden></p>
+      </div>
+
+      <div class="dialog-actions modal-foot">
+        <button type="button" class="secondary" data-dialog-cancel>Cancel</button>
+        <button type="submit">Save and connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Work-zone drawing dialog -->
+  <dialog id="zone-dialog" class="credentials-dialog zone-dialog">
+    <div class="modal-head">
+      <div>
+        <h2>Define machine zones</h2>
+        <p class="hint">
+          Click <strong>Draw work-zone</strong>. Then hold the left mouse button
+          and trace the zone outline on the camera image. Release the mouse
+          when finished, then click <strong>Finish zone</strong>.
+        </p>
+      </div>
+      <button type="button" class="dialog-close" onclick="this.closest('dialog').close()" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="modal-body">
+      <label class="zone-count-control">
+        Number of zones
+        <input id="editor-zone-count" type="number" min="1" max="20" value="1">
+      </label>
+
+      <div class="zone-canvas-wrap">
+        <div class="zone-image-layer">
+          <img id="zone-preview" alt="Camera preview">
+          <canvas id="zone-canvas" aria-label="Draw a freehand work-zone"></canvas>
+        </div>
+
+        <button type="button" id="draw-zone" class="draw-zone-button">
+          Draw work-zone
+        </button>
+      </div>
+
+      <p id="zone-progress" class="hint"></p>
+    </div>
+
+    <div class="dialog-actions modal-foot">
+      <button type="button" class="secondary" data-zone-cancel>Cancel</button>
+      <button type="button" class="secondary" id="finish-zone" disabled>Finish zone</button>
+      <button type="button" id="start-monitoring">Start monitoring</button>
+    </div>
+  </dialog>
+
+  <!-- Dashboard status and event selection -->
+  <script>
+    (() => {
+      document.querySelectorAll("[data-select-all]").forEach(selectAll => {
+        const group = selectAll.dataset.selectAll;
+
+        const checkboxes = () =>
+          [...document.querySelectorAll(`[data-event-checkbox="${group}"]`)];
+
+        selectAll.addEventListener("change", () => {
+          checkboxes().forEach(checkbox => {
+            checkbox.checked = selectAll.checked;
+          });
+        });
+
+        checkboxes().forEach(checkbox => {
+          checkbox.addEventListener("change", () => {
+            selectAll.checked =
+              checkboxes().length > 0 &&
+              checkboxes().every(item => item.checked);
+          });
+        });
+      });
+
+      document.querySelectorAll(".bulk-delete-form").forEach(form => {
+        form.addEventListener("submit", event => {
+          if (
+            !document.querySelector(
+              `input[name="event_ids"][form="${form.id}"]:checked`
+            )
+          ) {
+            event.preventDefault();
+            alert("Select at least one event to delete.");
+          }
+        });
+      });
+
+      // Rebuild the per-zone "present / allowed" breakdown for one machine.
+      function renderZones(container, zones) {
+        container.replaceChildren(...zones.map(zone => {
+          const active = Boolean(zone.violation && zone.violation.active);
+          const exceeds = Number(zone.present) > Number(zone.allowed);
+
+          const line = document.createElement("div");
+          line.className =
+            "zone-line" + (active ? " over" : exceeds ? " exceeds" : "");
+          line.dataset.zone = zone.zone;
+
+          const tag = document.createElement("span");
+          tag.className = "zone-tag";
+          tag.textContent = `Zone ${zone.zone}`;
+
+          const num = document.createElement("span");
+          num.className = "zone-num";
+
+          const present = document.createElement("b");
+          present.dataset.zonePresent = "";
+          present.textContent = zone.present;
+
+          const slash = document.createElement("span");
+          slash.textContent = " / ";
+
+          const allowed = document.createElement("span");
+          allowed.dataset.zoneAllowed = "";
+          allowed.textContent = zone.allowed;
+
+          num.append(present, slash, allowed);
+          line.append(tag, num);
+          return line;
+        }));
+      }
+
+      function updateSummary() {
+        const rows = [...document.querySelectorAll("tr[data-machine-id]")];
+
+        const running = rows.filter(row => {
+          const label = row.querySelector("[data-running-status]");
+          return label && label.classList.contains("running");
+        }).length;
+
+        const violating = rows.filter(row => {
+          const pill = row.querySelector("[data-violation]");
+          return pill && pill.classList.contains("active");
+        }).length;
+
+        const runningEl = document.querySelector('[data-stat="running"]');
+        const violationEl = document.querySelector('[data-stat="violations"]');
+        const violationCard =
+          document.querySelector('[data-stat-card="violations"]');
+
+        if (runningEl) runningEl.textContent = running;
+        if (violationEl) violationEl.textContent = violating;
+        if (violationCard) violationCard.classList.toggle("is-alert", violating > 0);
+      }
+
+      // ---- Live status over WebSocket (replaces the old 2-second REST polling) ----
+      const cameraKey = id => `camera_${String(id).padStart(2, "0")}`;
+      const rows = new Map(
+        [...document.querySelectorAll("tr[data-machine-id]")]
+          .map(row => [cameraKey(row.dataset.machineId), row])
+      );
+      let cameras = {}; // camera_id -> { machine, camera, person, phone }
+
+      function renderRow(row, cam) {
+        const machine = (cam && cam.machine) || {};
+        const zones = (cam && cam.person && cam.person.zones) || [];
+        const running = Boolean(machine.running);
+        const cameraLost = running && cam.camera && cam.camera.connected === false;
+
+        const zonesBox = row.querySelector("[data-zones]");
+        if (zonesBox && zones.length) renderZones(zonesBox, zones);
+
+        const statusLabel = row.querySelector("[data-running-status]");
+        statusLabel.textContent = cameraLost ? "Running \u00b7 camera reconnecting"
+          : running ? "Running" : "Stopped";
+        statusLabel.classList.toggle("running", running);
+        statusLabel.classList.toggle("stopped", !running);
+        statusLabel.classList.toggle("camera-lost", Boolean(cameraLost));
+        statusLabel.title = machine.last_error || "";
+
+        row.querySelector("[data-start-form] button").disabled = running;
+        row.querySelector("[data-stop-form] button").disabled = !running;
+
+        const violatingZones = zones.filter(
+          zone => zone.violation && zone.violation.active
+        );
+        const pill = row.querySelector("[data-violation]");
+        pill.textContent = violatingZones.length ? "ACTIVE" : "OK";
+        pill.classList.toggle("active", violatingZones.length > 0);
+
+        const zoneNames = row.querySelector("[data-violation-zones]");
+        if (zoneNames) {
+          zoneNames.textContent = violatingZones
+            .map(zone => `Zone ${zone.zone}`)
+            .join(", ");
+        }
+      }
+
+      function renderAll() {
+        rows.forEach((row, key) => renderRow(row, cameras[key]));
+        updateSummary();
+      }
+
+      // Full state: sent on connect and after every reconnect.
+      CNCRealtime.on("snapshot", message => {
+        cameras = (message.data && message.data.cameras) || {};
+        renderAll();
+      });
+
+      const GROUPS = {
+        machine_status: "machine",
+        camera_status: "camera",
+        person_detection: "person",
+        phone_detection: "phone"
+      };
+      Object.keys(GROUPS).forEach(type => {
+        CNCRealtime.on(type, message => {
+          const key = message.camera_id;
+          if (!key) return;
+          (cameras[key] = cameras[key] || {})[GROUPS[type]] = message.data;
+          const row = rows.get(key);
+          if (row) {
+            renderRow(row, cameras[key]);
+            updateSummary();
+          }
+        });
+      });
+
+      // New safety event: add it to the event log without a page refresh.
+      CNCRealtime.on("detection_event", message => {
+        const body = document.getElementById("all-events-body");
+        const data = message.data || {};
+        if (body) {
+          const empty = body.querySelector("td.muted[colspan]");
+          if (empty) empty.closest("tr").remove();
+
+          const tr = document.createElement("tr");
+          tr.className = "event-live-new";
+          const cell = (text) => {
+            const td = document.createElement("td");
+            td.textContent = text;
+            return td;
+          };
+          const select = document.createElement("td");
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.disabled = true;
+          box.title = "Reload the page to select this new event";
+          select.append(box);
+
+          const type = document.createElement("td");
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = data.event_type || "";
+          type.append(tag);
+
+          const details = cell(data.details || "");
+          if (data.track_ids) {
+            details.append(document.createElement("br"));
+            const small = document.createElement("small");
+            small.textContent = `Track IDs: ${data.track_ids}`;
+            details.append(small);
+          }
+          const shot = document.createElement("td");
+          shot.className = "muted";
+          shot.textContent = "Saved \u2013 reload to open";
+
+          tr.append(select, cell(data.timestamp || ""),
+            cell(data.machine_name || "Unregistered machine"), type, details, shot);
+          body.prepend(tr);
+          while (body.children.length > 100) body.lastElementChild.remove();
+        }
+        const counter = document.querySelector('[data-stat="events"]');
+        if (counter) counter.textContent = Number(counter.textContent || 0) + 1;
+      });
+    })();
+  </script>
+
+  <!-- Add machine, credentials, freehand zone editor, and monitoring -->
+  <script>
+    (() => {
+      const addDialog = document.getElementById("add-machine-dialog");
+
+      document
+        .getElementById("open-add-machine")
+        .addEventListener("click", () => addDialog.showModal());
+
+      const addCancel = addDialog.querySelector("[data-add-cancel]");
+
+      if (addCancel) {
+        addCancel.addEventListener("click", () => addDialog.close());
+      }
+
+      const zoneCount = document.getElementById("zone-count");
+      const zoneEntry = document.getElementById("zone-limit-entry");
+
+      if (zoneCount && zoneEntry) {
+        const renderZoneLimits = () => {
+          const count = Math.max(
+            1,
+            Math.min(20, Number(zoneCount.value) || 1)
+          );
+
+          zoneEntry.replaceChildren(
+            ...Array.from({ length: count }, (_, index) => {
+              const label = document.createElement("label");
+              label.textContent = `Zone ${index + 1} maximum allowed people`;
+
+              const input = document.createElement("input");
+              input.name = `zone_limit_${index + 1}`;
+              input.type = "number";
+              input.min = "0";
+              input.max = "50";
+              input.value = "1";
+              input.required = true;
+
+              label.append(input);
+              return label;
+            })
+          );
+        };
+
+        zoneCount.addEventListener("input", renderZoneLimits);
+      }
+
+      const credentialsDialog =
+        document.getElementById("camera-credentials-dialog");
+
+      const credentialsForm =
+        document.getElementById("camera-credentials-form");
+
+      const credentialsError =
+        document.getElementById("credentials-error");
+
+      const zoneDialog = document.getElementById("zone-dialog");
+      const preview = document.getElementById("zone-preview");
+      const canvas = document.getElementById("zone-canvas");
+      const ctx = canvas.getContext("2d");
+
+      const drawButton = document.getElementById("draw-zone");
+      const finishButton = document.getElementById("finish-zone");
+      const startButton = document.getElementById("start-monitoring");
+      const progress = document.getElementById("zone-progress");
+      const editorZoneCount = document.getElementById("editor-zone-count");
+
+      let pendingStartForm = null;
+      let zoneForm = null;
+
+      // Every point is normalized to [0, 1], matching the backend format.
+      let zones = [];
+      let points = [];
+
+      let drawingEnabled = false;
+      let dragging = false;
+      let activePointerId = null;
+      let lastPixelPoint = null;
+      let previewObjectUrl = null;
+
+      function requiredZoneCount() {
+        return Math.max(
+          1,
+          Math.min(20, Number(editorZoneCount.value) || 1)
+        );
+      }
+
+      function updateControls() {
+        const required = requiredZoneCount();
+        const currentCount = zones.length;
+        const hasValidCurrentZone = points.length >= 3 && !dragging;
+
+        finishButton.disabled = !hasValidCurrentZone;
+
+        startButton.disabled =
+          dragging ||
+          points.length > 0 ||
+          currentCount !== required;
+
+        drawButton.disabled =
+          drawingEnabled ||
+          dragging ||
+          currentCount >= required;
+
+        if (drawingEnabled) {
+          drawButton.textContent = "Drawing enabled";
+          drawButton.classList.add("active");
+          canvas.classList.add("drawing");
+        } else if (currentCount >= required) {
+          drawButton.textContent = "All zones drawn";
+          drawButton.classList.remove("active");
+          canvas.classList.remove("drawing");
+        } else {
+          drawButton.textContent =
+            currentCount > 0 ? "Draw next work-zone" : "Draw work-zone";
+
+          drawButton.classList.remove("active");
+          canvas.classList.remove("drawing");
+        }
+
+        const currentMessage = dragging
+          ? "Tracing zone… release the mouse to finish the outline."
+          : points.length >= 3
+            ? "Outline ready. Click Finish zone."
+            : points.length > 0
+              ? "Keep tracing the outline. At least 3 points are required."
+              : drawingEnabled
+                ? "Hold the left mouse button and trace the zone."
+                : "Click Draw work-zone to begin.";
+
+        progress.textContent =
+          `Completed zones: ${currentCount} / ${required}. ${currentMessage}`;
+      }
+
+      function syncCanvasToImage() {
+        const rect = preview.getBoundingClientRect();
+
+        if (!rect.width || !rect.height) return;
+
+        const width = Math.round(rect.width);
+        const height = Math.round(rect.height);
+
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+
+        redraw();
+      }
+
+      function drawPolygon(zone, color, fillColor, close = true) {
+        if (!Array.isArray(zone) || zone.length === 0) return;
+
+        ctx.beginPath();
+        ctx.moveTo(
+          zone[0][0] * canvas.width,
+          zone[0][1] * canvas.height
+        );
+
+        for (let i = 1; i < zone.length; i++) {
+          ctx.lineTo(
+            zone[i][0] * canvas.width,
+            zone[i][1] * canvas.height
+          );
+        }
+
+        if (close && zone.length >= 3) {
+          ctx.closePath();
+          ctx.fillStyle = fillColor;
+          ctx.fill();
+        }
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.stroke();
+
+        // Draw visible vertices to make the outline easier to inspect.
+        for (const point of zone) {
+          const x = point[0] * canvas.width;
+          const y = point[1] * canvas.height;
+
+          ctx.beginPath();
+          ctx.arc(x, y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
+      }
+
+      function redraw() {
+        if (!canvas.width || !canvas.height) return;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        zones.forEach(zone => {
+          drawPolygon(
+            zone,
+            "#22d3ee",
+            "rgba(34, 211, 238, 0.18)",
+            true
+          );
+        });
+
+        if (points.length > 0) {
+          drawPolygon(
+            points,
+            "#facc15",
+            "rgba(250, 204, 21, 0.18)",
+            !dragging && points.length >= 3
+          );
+        }
+
+        updateControls();
+      }
+
+      function canvasPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+
+        if (!rect.width || !rect.height) {
+          return [0, 0];
+        }
+
+        return [
+          Math.max(
+            0,
+            Math.min(1, (event.clientX - rect.left) / rect.width)
+          ),
+          Math.max(
+            0,
+            Math.min(1, (event.clientY - rect.top) / rect.height)
+          )
+        ];
+      }
+
+      function pixelPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+
+        return [
+          event.clientX - rect.left,
+          event.clientY - rect.top
+        ];
+      }
+
+      function distance(a, b) {
+        const dx = a[0] - b[0];
+        const dy = a[1] - b[1];
+
+        return Math.sqrt(dx * dx + dy * dy);
+      }
+
+      function beginFreehand(event) {
+        if (!drawingEnabled || dragging || !zoneForm) return;
+        if (event.button !== 0) return;
+
+        event.preventDefault();
+
+        dragging = true;
+        activePointerId = event.pointerId;
+        points = [canvasPoint(event)];
+        lastPixelPoint = pixelPoint(event);
+
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch (_) {
+          // Pointer capture may be unavailable in some environments.
+        }
+
+        redraw();
+      }
+
+      function continueFreehand(event) {
+        if (!dragging || event.pointerId !== activePointerId) return;
+
+        event.preventDefault();
+
+        const currentPixel = pixelPoint(event);
+
+        // Avoid excessive points from tiny mouse movements.
+        if (lastPixelPoint && distance(currentPixel, lastPixelPoint) < 2) {
+          return;
+        }
+
+        const point = canvasPoint(event);
+        const previous = points[points.length - 1];
+
+        if (
+          !previous ||
+          distance(
+            [previous[0] * canvas.width, previous[1] * canvas.height],
+            [point[0] * canvas.width, point[1] * canvas.height]
+          ) >= 2
+        ) {
+          points.push(point);
+          lastPixelPoint = currentPixel;
+          redraw();
+        }
+      }
+
+      function endFreehand(event) {
+        if (!dragging || event.pointerId !== activePointerId) return;
+
+        event.preventDefault();
+
+        // Add the final pointer location.
+        const finalPoint = canvasPoint(event);
+        const previous = points[points.length - 1];
+
+        if (
+          !previous ||
+          distance(
+            [previous[0] * canvas.width, previous[1] * canvas.height],
+            [finalPoint[0] * canvas.width, finalPoint[1] * canvas.height]
+          ) >= 1
+        ) {
+          points.push(finalPoint);
+        }
+
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+        drawingEnabled = false;
+
+        redraw();
+      }
+
+      function cancelFreehand(event) {
+        if (!dragging) return;
+
+        if (
+          event &&
+          activePointerId !== null &&
+          event.pointerId !== activePointerId
+        ) {
+          return;
+        }
+
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+        drawingEnabled = false;
+        points = [];
+
+        redraw();
+      }
+
+      async function openZoneEditor(startForm) {
+        try {
+          const response = await fetch(
+            startForm.dataset.previewUrl,
+            { cache: "no-store" }
+          );
+
+          if (!response.ok) {
+            throw new Error(
+              `Could not load camera preview (HTTP ${response.status}).`
+            );
+          }
+
+          const imageBlob = await response.blob();
+          const newObjectUrl = URL.createObjectURL(imageBlob);
+
+          if (previewObjectUrl) {
+            URL.revokeObjectURL(previewObjectUrl);
+          }
+
+          previewObjectUrl = newObjectUrl;
+          zoneForm = startForm;
+
+          zones = [];
+          points = [];
+          drawingEnabled = false;
+          dragging = false;
+          activePointerId = null;
+          lastPixelPoint = null;
+
+          editorZoneCount.value = requiredCountFromForm(startForm);
+
+          preview.onload = () => {
+            syncCanvasToImage();
+
+            if (!zoneDialog.open) {
+              zoneDialog.showModal();
+            }
+
+            requestAnimationFrame(syncCanvasToImage);
+          };
+
+          preview.onerror = () => {
+            alert("The camera preview image could not be displayed.");
+          };
+
+          preview.src = newObjectUrl;
+
+          return true;
+        } catch (error) {
+          console.error("Could not open zone editor:", error);
+          alert(error.message || "Could not load the camera preview.");
+          return false;
+        }
+      }
+
+      function requiredCountFromForm(startForm) {
+        return Math.max(
+          1,
+          Math.min(20, Number(startForm.dataset.zoneCount) || 1)
+        );
+      }
+
+      drawButton.addEventListener("click", () => {
+        if (!zoneForm || zones.length >= requiredZoneCount()) return;
+
+        points = [];
+        drawingEnabled = true;
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+
+        redraw();
+      });
+
+      canvas.addEventListener("pointerdown", beginFreehand);
+      canvas.addEventListener("pointermove", continueFreehand);
+      canvas.addEventListener("pointerup", endFreehand);
+      canvas.addEventListener("pointercancel", cancelFreehand);
+
+      canvas.addEventListener("lostpointercapture", event => {
+        if (dragging && event.pointerId === activePointerId) {
+          cancelFreehand(event);
+        }
+      });
+
+      finishButton.addEventListener("click", () => {
+        if (dragging || points.length < 3) {
+          progress.textContent =
+            "Trace a complete outline with at least 3 points before finishing.";
+          return;
+        }
+
+        if (zones.length >= requiredZoneCount()) {
+          progress.textContent = "The required number of zones is already drawn.";
+          return;
+        }
+
+        // Store a copy of the polygon so later drawing cannot modify it.
+        zones.push(points.map(point => [...point]));
+
+        points = [];
+        drawingEnabled = false;
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+
+        redraw();
+      });
+
+      editorZoneCount.addEventListener("change", () => {
+        const required = requiredZoneCount();
+        editorZoneCount.value = required;
+
+        if (zones.length > required) {
+          zones = zones.slice(0, required);
+        }
+
+        points = [];
+        drawingEnabled = false;
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+
+        redraw();
+      });
+
+      editorZoneCount.addEventListener("input", () => {
+        const required = requiredZoneCount();
+
+        if (zones.length > required) {
+          zones = zones.slice(0, required);
+        }
+
+        points = [];
+        drawingEnabled = false;
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+
+        redraw();
+      });
+
+      document
+        .querySelector("[data-zone-cancel]")
+        .addEventListener("click", () => {
+          zoneDialog.close();
+        });
+
+      zoneDialog.addEventListener("close", () => {
+        drawingEnabled = false;
+        dragging = false;
+        activePointerId = null;
+        lastPixelPoint = null;
+      });
+
+      window.addEventListener("resize", () => {
+        if (zoneDialog.open) {
+          requestAnimationFrame(syncCanvasToImage);
+        }
+      });
+
+      startButton.addEventListener("click", async () => {
+        if (!zoneForm) {
+          progress.textContent = "No machine is selected.";
+          return;
+        }
+
+        if (dragging) {
+          progress.textContent =
+            "Finish tracing the current zone before starting monitoring.";
+          return;
+        }
+
+        if (points.length > 0) {
+          progress.textContent =
+            "Click Finish zone to complete the current outline first.";
+          return;
+        }
+
+        const required = requiredZoneCount();
+
+        if (
+          zones.length !== required ||
+          zones.some(zone => !Array.isArray(zone) || zone.length < 3)
+        ) {
+          progress.textContent =
+            `Draw and finish all ${required} zones before starting monitoring.`;
+          return;
+        }
+
+        startButton.disabled = true;
+        startButton.textContent = "Starting...";
+
+        try {
+          const response = await fetch(zoneForm.action, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ zones })
+          });
+
+          if (response.ok) {
+            zoneDialog.close();
+            window.location.reload();
+            return;
+          }
+
+          const message = await response.text();
+
+          // If the backend asks for credentials, show the credentials dialog.
+          if (
+            response.status === 401 ||
+            response.status === 403 ||
+            /credential|unauthorized|authentication/i.test(message)
+          ) {
+            pendingStartForm = zoneForm;
+            credentialsError.hidden = true;
+            zoneDialog.close();
+            credentialsDialog.showModal();
+            return;
+          }
+
+          throw new Error(message || `Request failed (${response.status}).`);
+        } catch (error) {
+          console.error("Could not start monitoring:", error);
+
+          alert(
+            "Could not start monitoring. Please check the backend and try again.\n\n" +
+            error.message
+          );
+        } finally {
+          startButton.textContent = "Start monitoring";
+          redraw();
+        }
+      });
+
+      async function start(formToSubmit) {
+        const response = await fetch(formToSubmit.action, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ zones: [] })
+        });
+
+        if (response.ok) {
+          window.location.reload();
+          return true;
+        }
+
+        return false;
+      }
+
+      document.querySelectorAll("[data-start-form]").forEach(startForm => {
+        startForm.addEventListener("submit", async event => {
+          event.preventDefault();
+
+          if (startForm.dataset.zonesSaved === "true") {
+            if (!(await start(startForm))) {
+              pendingStartForm = startForm;
+              credentialsError.hidden = true;
+              credentialsDialog.showModal();
+            }
+          } else {
+            await openZoneEditor(startForm);
+          }
+        });
+      });
+
+      document.querySelectorAll("[data-zone-editor]").forEach(editorButton => {
+        editorButton.addEventListener("click", async () => {
+          const editorForm = document.createElement("form");
+
+          editorForm.action = editorButton.dataset.action;
+          editorForm.dataset.rtspUrl = editorButton.dataset.rtspUrl;
+          editorForm.dataset.previewUrl = editorButton.dataset.previewUrl;
+          editorForm.dataset.zoneCount = editorButton.dataset.zoneCount;
+          editorForm.dataset.zonesSaved = "false";
+
+          await openZoneEditor(editorForm);
+        });
+      });
+
+      credentialsForm.addEventListener("submit", async event => {
+        event.preventDefault();
+
+        if (!pendingStartForm) {
+          credentialsError.textContent = "No camera is selected.";
+          credentialsError.hidden = false;
+          return;
+        }
+
+        const data = new FormData(credentialsForm);
+        data.append("rtsp_url", pendingStartForm.dataset.rtspUrl);
+
+        try {
+          const saveResponse = await fetch("/api/camera-credentials", {
+            method: "POST",
+            body: data
+          });
+
+          if (!saveResponse.ok) {
+            credentialsError.textContent =
+              "Could not save credentials. Please check the values and try again.";
+
+            credentialsError.hidden = false;
+            return;
+          }
+
+          credentialsDialog.close();
+
+          // Retry the camera preview after saving credentials.
+          await openZoneEditor(pendingStartForm);
+        } catch (error) {
+          console.error("Could not save camera credentials:", error);
+
+          credentialsError.textContent =
+            "Could not save credentials. Check the backend and try again.";
+
+          credentialsError.hidden = false;
+        }
+      });
+
+      document
+        .querySelector("[data-dialog-cancel]")
+        .addEventListener("click", () => credentialsDialog.close());
+    })();
+  </script>
+</body>
+</html>

@@ -15,6 +15,9 @@ class EventManager:
     def __init__(self, output_dir):
         self.base = Path(output_dir) / "cameras"
         self.base.mkdir(parents=True, exist_ok=True)
+        # Optional real-time hook: listener(camera_id, video_seconds, event_name,
+        # track_ids, details, timestamp). It must not block (it only queues a message).
+        self.listener = None
 
     def camera_dir(self, camera_id):
         path = self.base / camera_id
@@ -45,6 +48,12 @@ class EventManager:
                 f"{safe(track_ids)},"
                 f"{safe(details)}\n"
             )
+        listener = self.listener
+        if listener is not None:
+            try:
+                listener(camera_id, video_seconds, event_name, track_ids, details, timestamp)
+            except Exception:
+                pass  # status push must never affect event logging
         return timestamp
 
     def screenshot(self, camera_id, frame, video_time, event_type, track_ids, zone=None,timestamp=None,):

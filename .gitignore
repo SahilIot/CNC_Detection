@@ -63,3 +63,39 @@ logs/
 
 .DS_Store
 Thumbs.db
+# Continuous learning: collected workplace images, datasets, training runs
+# and the learning database. Never commit these (privacy + size).
+cnc_backend/data/learning/
+cnc_backend/models/production/
+cnc_backend/models/candidates/
+cnc_backend/models/archive/
+
+# ---- Generated files, caches and tooling (added in cleanup) ----
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# SQLite side files (the *.sqlite3 database itself is already ignored)
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Temporary / backup files
+*.tmp
+*.bak
+*.orig
+*.swp
+*~
+
+# This project has no Node.js frontend; an npm lockfile here is accidental
+node_modules/
+package-lock.json
+
+# Pre-change backups made during the WebSocket migration (delete once reviewed)
+_backup_pre_websocket/

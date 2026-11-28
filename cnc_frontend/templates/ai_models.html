@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Model Management - CNC Monitoring</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/realtime.css">
+  <script src="/static/realtime.js"></script>
+  <script src="/static/diagnostics.js" defer></script>
+  <style>
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tabs button { background: transparent; border-color: transparent; color: var(--text-dim); }
+    .tabs button[aria-selected="true"] { background: var(--primary-soft); border-color: rgba(59,130,246,.45); color: #bfdbfe; }
+    .tab-panel[hidden], [hidden] { display: none !important; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .stats.six { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .panel + .panel, .grid-2 + .panel, .panel + .grid-2 { margin-top: 14px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .row label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+    .form-grid-ai { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+    .form-grid-ai label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+    .ok-text { color: #86efac; } .bad-text { color: #fca5a5; } .warn-text { color: #fcd34d; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--panel-3); color: var(--text-dim); }
+    .badge.production { background: var(--success-soft); color: #86efac; }
+    .badge.candidate { background: var(--primary-soft); color: #93c5fd; }
+    .badge.approved { background: rgba(34,211,238,.14); color: #67e8f9; }
+    .badge.rejected, .badge.failed { background: var(--danger-soft); color: #fca5a5; }
+    .badge.pending, .badge.queued, .badge.running { background: var(--warn-soft); color: #fcd34d; }
+    .badge.completed { background: var(--success-soft); color: #86efac; }
+    .progress { height: 8px; border-radius: 99px; background: var(--panel-3); overflow: hidden; }
+    .progress > span { display: block; height: 100%; background: linear-gradient(90deg, var(--primary), var(--accent)); width: 0; transition: width .4s; }
+    pre.log { background: #050913; border: 1px solid var(--border); border-radius: 10px; padding: 10px; max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; color: var(--text-dim); }
+    .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .thumb { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: pointer; padding: 0; text-align: left; color: var(--text); display: block; }
+    .thumb:hover { border-color: var(--primary); background: var(--panel-2); }
+    .thumb.selected { outline: 2px solid var(--accent); }
+    .thumb img { width: 100%; aspect-ratio: 16/10; object-fit: cover; display: block; background: #000; }
+    .thumb .meta { padding: 6px 8px; font-size: 11.5px; display: grid; gap: 2px; }
+    .thumb .meta label { display: inline-flex; width: fit-content; gap: 6px; align-items: center; }
+    .editor { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; }
+    @media (max-width: 900px) { .editor { grid-template-columns: 1fr; } }
+    .canvas-wrap { position: relative; background: #000; border-radius: 10px; overflow: hidden; line-height: 0; }
+    .canvas-wrap canvas { width: 100%; height: auto; display: block; touch-action: none; cursor: crosshair; }
+    .ann-list { display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+    .ann-item { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; background: var(--panel-2); cursor: pointer; }
+    .ann-item.selected { border-color: var(--accent); }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 6px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .toolbar button[aria-pressed="true"] { background: var(--primary); color: #fff; }
+    .kbd { font-family: ui-monospace, monospace; font-size: 11px; background: var(--panel-3); border-radius: 4px; padding: 0 5px; }
+    .checks { display: grid; gap: 4px; font-size: 13px; }
+    .muted-sm { color: var(--muted); font-size: 12px; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .delta-up { color: #86efac; } .delta-down { color: #fca5a5; }
+    dialog.ai-dialog { width: min(100% - 32px, 520px); }
+    dialog.ai-dialog label:has(input[type="checkbox"]) { display: flex !important; gap: 8px; align-items: center; }
+    input[type="checkbox"] { width: auto; }
+    .notice { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--primary-soft); color: #bfdbfe; font-size: 13px; }
+    .notice.warn { background: var(--warn-soft); color: #fde68a; }
+    .notice.bad { background: var(--danger-soft); color: #fecaca; }
+    #toast { position: fixed; right: 16px; bottom: 16px; max-width: min(420px, calc(100% - 32px)); z-index: 50; }
+    #toast div { margin-top: 8px; padding: 10px 14px; border-radius: 10px; background: var(--panel-3); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 13px; }
+    #toast div.error { border-color: rgba(239,68,68,.6); color: #fecaca; }
+  </style>
+</head>
+<body>
+<main class="container">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>
+      </div>
+      <div>
+        <div class="breadcrumb"><a href="/">Dashboard</a> / AI Model Management</div>
+        <h1>AI Model Management</h1>
+        <p>Continuous learning: collect &rarr; review &rarr; train &rarr; validate &rarr; approve &rarr; deploy</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="live-indicator" data-rt-indicator data-state="connecting"><span class="live-dot"></span><span data-rt-label>Connecting&hellip;</span></span>
+      <label class="live-indicator" title="Recorded in the audit log for approvals, rejections and deployments">
+        Your name <input id="actor-name" maxlength="80" placeholder="required for decisions" style="width:170px; padding:4px 8px">
+      </label>
+      <a href="/" class="btn secondary btn-sm">&larr; Dashboard</a>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="AI Model Management sections">
+    <button role="tab" data-tab="overview" aria-selected="true">Collection overview</button>
+    <button role="tab" data-tab="review">Annotation review</button>
+    <button role="tab" data-tab="datasets">Datasets</button>
+    <button role="tab" data-tab="training">Training</button>
+    <button role="tab" data-tab="compare">Model comparison</button>
+    <button role="tab" data-tab="deploy">Deployment</button>
+    <button role="tab" data-tab="audit">Audit log</button>
+  </nav>
+
+  <!-- A. Collection overview -->
+  <section class="tab-panel" id="tab-overview" role="tabpanel">
+    <section class="stats six" id="ov-stats"></section>
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Per-camera collection</h2><p class="panel-sub">Disable collection or change sampling for individual cameras.</p></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Camera</th><th class="num">Total</th><th class="num">Pending</th><th class="num">Approved</th><th class="num">Uncertain</th><th class="num">Storage</th><th>Collect</th><th>Interval (s)</th><th>Max / h</th><th></th></tr></thead>
+          <tbody id="ov-cameras"></tbody>
+        </table></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Why uncertain frames were collected</h2><p class="panel-sub">Low confidence is not assumed to be an error; these frames are just worth a look.</p></div></div>
+        <div id="ov-triggers"></div>
+        <h2 style="margin-top:16px">Production models</h2>
+        <div id="ov-models" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:14px">
+          <button class="secondary btn-sm" id="run-retention">Apply retention policy now</button>
+          <span class="muted-sm" id="ov-settings"></span>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- B. Annotation review -->
+  <section class="tab-panel" id="tab-review" role="tabpanel" hidden>
+    <section class="panel">
+      <div class="form-grid-ai" id="review-filters">
+        <label>Status <select name="status"><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="corrupt">Corrupt</option><option value="">All</option></select></label>
+        <label>Camera <select name="camera_id"><option value="">All cameras</option></select></label>
+        <label>From <input type="date" name="date_from"></label>
+        <label>To <input type="date" name="date_to"></label>
+        <label>Reason <select name="reason"><option value="">Any</option><option value="routine">Routine sample</option><option value="uncertain">Uncertain</option></select></label>
+        <label>Has annotations for <select name="task"><option value="">Any model</option><option value="person">Person</option><option value="phone">Phone</option><option value="pose">Pose</option></select></label>
+        <div class="row"><button id="review-load">Apply filters</button></div>
+      </div>
+      <div class="row" style="margin-top:12px; justify-content: space-between">
+        <span class="muted-sm" id="review-count"></span>
+        <div class="row">
+          <button class="secondary btn-sm" id="bulk-approve" title="Approve the checked images with their current annotations">Approve checked</button>
+          <button class="secondary btn-sm" id="bulk-reject">Reject checked</button>
+          <button class="secondary btn-sm" id="review-prev">&larr; Prev page</button>
+          <button class="secondary btn-sm" id="review-next">Next page &rarr;</button>
+        </div>
+      </div>
+    </section>
+    <section class="panel" id="editor-panel" hidden>
+      <div class="panel-head">
+        <div><h2 id="editor-title">Image</h2><p class="panel-sub" id="editor-sub"></p></div>
+        <div class="row">
+          <button class="secondary btn-sm" id="editor-prev">&larr; Previous</button>
+          <button class="secondary btn-sm" id="editor-next">Next &rarr;</button>
+          <button class="secondary btn-sm" id="editor-close">Close</button>
+        </div>
+      </div>
+      <div class="editor">
+        <div>
+          <div class="toolbar" role="toolbar" aria-label="Annotation tools">
+            <button class="btn-sm secondary" data-tool="select" aria-pressed="true" title="Select / move / resize (V)">Select</button>
+            <button class="btn-sm secondary" data-tool="person" aria-pressed="false" title="Draw a person box (P)">+ Person box</button>
+            <button class="btn-sm secondary" data-tool="phone" aria-pressed="false" title="Draw a phone box (F)">+ Phone box</button>
+            <span style="flex:1"></span>
+            <label class="muted-sm"><input type="checkbox" data-layer="person" checked> People</label>
+            <label class="muted-sm"><input type="checkbox" data-layer="phone" checked> Phones</label>
+            <label class="muted-sm"><input type="checkbox" data-layer="pose" checked> Keypoints</label>
+          </div>
+          <div class="canvas-wrap"><canvas id="editor-canvas"></canvas></div>
+          <p class="muted-sm" style="margin-top:6px">
+            Drag a box to move it, drag its corners to resize. Drag keypoints to move them; double-click a keypoint to cycle
+            visible &rarr; occluded &rarr; not labelled. <span class="kbd">Del</span> removes the selected box,
+            <span class="kbd">A</span> approve, <span class="kbd">R</span> reject, <span class="kbd">&rarr;</span> next.
+          </p>
+        </div>
+        <aside>
+          <div id="editor-status"></div>
+          <h3 style="margin:10px 0 6px; font-size:14px">Annotations</h3>
+          <div class="ann-list" id="ann-list"></div>
+          <div class="row" style="margin-top:8px">
+            <button class="secondary btn-sm" id="add-keypoints" title="Add a keypoint template to the selected person">Add keypoints</button>
+            <button class="secondary btn-sm" id="remove-keypoints">Remove keypoints</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="secondary btn-sm" id="reannotate" title="Replace AI suggestions using the production models (keeps your edits)">Re-run AI suggestions</button>
+          </div>
+          <label class="muted-sm" style="display:grid; gap:4px; margin-top:10px">Review note
+            <input id="review-note" placeholder="optional"></label>
+          <div class="row" style="margin-top:10px">
+            <button id="save-ann" class="secondary">Save changes</button>
+            <button id="approve-img" class="btn-start">Approve</button>
+            <button id="reject-img" class="delete-button">Reject</button>
+            <button id="reopen-img" class="secondary" hidden>Reopen for editing</button>
+          </div>
+          <p class="muted-sm" style="margin-top:10px">
+            Approving confirms the annotations for <b>all three models</b> on this image are complete and correct.
+            An image with no boxes is a valid "nothing here" example.
+          </p>
+          <div id="editor-history" class="muted-sm" style="margin-top:10px"></div>
+        </aside>
+      </div>
+    </section>
+    <section class="panel"><div class="thumbs" id="thumbs"></div></section>
+  </section>
+
+  <!-- C. Datasets -->
+  <section class="tab-panel" id="tab-datasets" role="tabpanel" hidden>
+    <div class="grid-3" id="ds-tasks"></div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Dataset versions</h2><p class="panel-sub">Splits are assigned per recording session, so near-identical frames never appear in both training and test data.</p></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Dataset</th><th>Created</th><th class="num">Train</th><th class="num">Val</th><th class="num">Test</th><th class="num">Workplace images</th><th class="num">Original images</th><th>Sessions (train/val/test)</th><th></th></tr></thead>
+        <tbody id="ds-versions"></tbody>
+      </table></div>
+    </section>
+  </section>
+
+  <!-- D. Training -->
+  <section class="tab-panel" id="tab-training" role="tabpanel" hidden>
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Start training</h2><p class="panel-sub">Fine-tunes from the current production model. Runs in a separate process; live monitoring keeps running.</p></div></div>
+        <form id="train-form" class="form-grid-ai">
+          <label>Model <select name="task"><option value="phone">Phone detection</option><option value="pose">Pose / people</option><option value="person">Person detection</option></select></label>
+          <label>Dataset version <select name="dataset_version_id"></select></label>
+          <label>Epochs <input type="number" name="epochs" min="1" max="1000" placeholder="default"></label>
+          <label>Batch size <input name="batch" placeholder="auto"></label>
+          <label>Image size <input type="number" name="imgsz" min="32" step="32" placeholder="640"></label>
+          <label>Workers <input name="workers" placeholder="auto"></label>
+          <label>Device <select name="device"><option value="">auto</option><option value="cpu">CPU</option><option value="0">GPU 0</option></select></label>
+          <label>Mixed precision <select name="half"><option value="">default</option><option value="true">on</option><option value="false">off</option></select></label>
+          <label>Start at (optional) <input type="datetime-local" name="run_after" title="Schedule for a low-activity period"></label>
+          <div class="row"><button type="submit">Queue training</button></div>
+        </form>
+        <p class="muted-sm" style="margin-top:8px">Leave fields empty for the defaults from <code>.env</code>. Batch "auto" is chosen from free GPU memory; out-of-memory errors retry with a smaller batch.</p>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Current training</h2><p class="panel-sub" id="tr-current-sub">No training running.</p></div>
+          <button class="delete-button btn-sm" id="tr-stop" hidden>Stop safely</button></div>
+        <div class="progress"><span id="tr-progress"></span></div>
+        <div class="row muted-sm" style="margin-top:8px; justify-content: space-between"><span id="tr-epoch"></span><span id="tr-metrics"></span></div>
+        <h3 style="margin:14px 0 6px; font-size:14px">GPU</h3>
+        <div id="tr-gpu" class="muted-sm">&ndash;</div>
+        <div id="tr-note" class="notice warn" hidden style="margin-top:8px"></div>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Training history</h2></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Job</th><th>Model</th><th>Status</th><th>Dataset</th><th>Progress</th><th>Created</th><th>Finished</th><th>Candidate</th><th></th></tr></thead>
+        <tbody id="tr-jobs"></tbody>
+      </table></div>
+    </section>
+    <section class="panel" id="tr-detail" hidden>
+      <div class="panel-head"><div><h2 id="tr-detail-title">Job</h2><p class="panel-sub" id="tr-detail-sub"></p></div></div>
+      <div class="table-wrap"><table><thead><tr><th>Epoch</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">mAP50</th><th class="num">mAP50-95</th><th class="num">Train loss</th></tr></thead><tbody id="tr-detail-metrics"></tbody></table></div>
+      <h3 style="margin:14px 0 6px; font-size:14px">Log</h3>
+      <pre class="log" id="tr-log"></pre>
+    </section>
+  </section>
+
+  <!-- E. Model comparison -->
+  <section class="tab-panel" id="tab-compare" role="tabpanel" hidden>
+    <section class="panel">
+      <div class="row"><label class="muted-sm">Candidate <select id="cmp-select"></select></label></div>
+      <div id="cmp-body" style="margin-top:12px"><p class="muted">No candidate models yet. Train a model first.</p></div>
+    </section>
+  </section>
+
+  <!-- F. Deployment -->
+  <section class="tab-panel" id="tab-deploy" role="tabpanel" hidden>
+    <div class="notice">Models are never deployed automatically. A candidate must pass validation, be approved by an administrator, and then be deployed explicitly. Candidates that fail validation are rejected automatically. The previous model is kept for rollback.</div>
+    <div class="grid-3" id="dp-production" style="margin-top:14px"></div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Candidate models</h2></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Model</th><th>Status</th><th>Validation</th><th>Dataset</th><th>Created</th><th>Approved by</th><th></th></tr></thead>
+        <tbody id="dp-candidates"></tbody>
+      </table></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Deployment history</h2></div></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>When</th><th>Model</th><th>Action</th><th>From</th><th>To</th><th>By</th><th>Result</th><th>Detail</th></tr></thead>
+        <tbody id="dp-history"></tbody>
+      </table></div>
+    </section>
+  </section>
+
+  <!-- Audit -->
+  <section class="tab-panel" id="tab-audit" role="tabpanel" hidden>
+    <section class="panel">
+      <div class="table-wrap"><table>
+        <thead><tr><th>When</th><th>Administrator</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+        <tbody id="audit-rows"></tbody>
+      </table></div>
+    </section>
+  </section>
+</main>
+
+<dialog id="confirm-dialog" class="credentials-dialog ai-dialog">
+  <form method="dialog">
+    <div class="modal-head"><h2 id="confirm-title">Confirm</h2></div>
+    <div class="modal-body">
+      <p id="confirm-text"></p>
+      <label id="confirm-reason-wrap" class="muted-sm" style="display:grid; gap:4px">Reason
+        <textarea id="confirm-reason" rows="3"></textarea></label>
+      <label id="confirm-live-wrap" class="muted-sm" hidden><input type="checkbox" id="confirm-live" checked>
+        Load the model into running cameras now (each camera is tested first)</label>
+    </div>
+    <div class="dialog-actions modal-foot">
+      <button value="cancel" class="secondary">Cancel</button>
+      <button value="ok" id="confirm-ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" aria-live="polite"></div>
+
+<script>
+  window.CAMERA_NAMES = {{ cameras | tojson }};
+</script>
+<script src="/static/ai_models.js"></script>
+</body>
+</html>

@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CNC Monitoring Dashboard</title>
   <link rel="stylesheet" href="/static/styles.css?v=compact-20261008">
+  <link rel="stylesheet" href="/static/realtime.css">
+  <script src="/static/realtime.js"></script>
+  <script src="/static/diagnostics.js" defer></script>
 
   <style>
     /* Keep the canvas precisely aligned with the camera image. */
@@ -14,18 +17,26 @@
       max-width: 100%;
     }
 
+    /* Shrink-wrap the image so the canvas overlay matches it exactly. */
     .zone-image-layer {
       position: relative;
-      width: 100%;
+      width: fit-content;
+      max-width: 100%;
+      margin: 0 auto;
       overflow: hidden;
       line-height: 0;
     }
 
+    /* Cap the image height so the Draw / Finish / Start buttons always stay
+       on screen, even for tall (4:3) cameras on short laptop screens. */
     #zone-preview {
       display: block;
-      width: 100%;
+      width: auto;
       height: auto;
       max-width: 100%;
+      max-height: calc(100vh - 340px);
+      max-height: calc(100dvh - 340px);
+      min-height: 200px;
       pointer-events: none;
       user-select: none;
     }
@@ -72,7 +83,11 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <span class="live-indicator"><span class="live-dot"></span>Live &middot; refreshes every 2s</span>
+        <span class="live-indicator" data-rt-indicator data-state="connecting"><span class="live-dot"></span><span data-rt-label>Connecting&hellip;</span></span>
+        <a href="/ai-models" class="btn secondary" title="AI Model Management (administrators)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+          AI Models
+        </a>
         <button type="button" id="open-add-machine" class="btn btn-primary">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           Add Machine
@@ -101,7 +116,7 @@
       </div>
       <div class="stat-card warn">
         <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
-        <div><div class="stat-value">{{ events|length }}</div><div class="stat-label">Events logged</div></div>
+        <div><div class="stat-value" data-stat="events">{{ events|length }}</div><div class="stat-label">Events logged</div></div>
       </div>
     </section>
 
@@ -321,7 +336,7 @@
             </tr>
           </thead>
 
-          <tbody>
+          <tbody id="all-events-body">
           {% for event in events %}
           <tr>
             <td>
@@ -600,45 +615,42 @@
         if (violationCard) violationCard.classList.toggle("is-alert", violating > 0);
       }
 
-      async function refresh(row) {
-        const response = await fetch(
-          `/api/machines/${row.dataset.machineId}/status`,
-          { cache: "no-store" }
-        );
+      // ---- Live status over WebSocket (replaces the old 2-second REST polling) ----
+      const cameraKey = id => `camera_${String(id).padStart(2, "0")}`;
+      const rows = new Map(
+        [...document.querySelectorAll("tr[data-machine-id]")]
+          .map(row => [cameraKey(row.dataset.machineId), row])
+      );
+      let cameras = {}; // camera_id -> { machine, camera, person, phone }
 
-        if (!response.ok) return;
-
-        const status = await response.json();
+      function renderRow(row, cam) {
+        const machine = (cam && cam.machine) || {};
+        const zones = (cam && cam.person && cam.person.zones) || [];
+        const running = Boolean(machine.running);
+        const cameraLost = running && cam.camera && cam.camera.connected === false;
 
         const zonesBox = row.querySelector("[data-zones]");
-
-        if (zonesBox && status.zones && status.zones.length) {
-          renderZones(zonesBox, status.zones);
-        }
+        if (zonesBox && zones.length) renderZones(zonesBox, zones);
 
         const statusLabel = row.querySelector("[data-running-status]");
+        statusLabel.textContent = cameraLost ? "Running \u00b7 camera reconnecting"
+          : running ? "Running" : "Stopped";
+        statusLabel.classList.toggle("running", running);
+        statusLabel.classList.toggle("stopped", !running);
+        statusLabel.classList.toggle("camera-lost", Boolean(cameraLost));
+        statusLabel.title = machine.last_error || "";
 
-        statusLabel.textContent = status.running ? "Running" : "Stopped";
-        statusLabel.classList.toggle("running", status.running);
-        statusLabel.classList.toggle("stopped", !status.running);
+        row.querySelector("[data-start-form] button").disabled = running;
+        row.querySelector("[data-stop-form] button").disabled = !running;
 
-        row.querySelector("[data-start-form] button").disabled =
-          status.running;
-
-        row.querySelector("[data-stop-form] button").disabled =
-          !status.running;
-
-        const violatingZones = (status.zones || []).filter(
+        const violatingZones = zones.filter(
           zone => zone.violation && zone.violation.active
         );
-
         const pill = row.querySelector("[data-violation]");
-
         pill.textContent = violatingZones.length ? "ACTIVE" : "OK";
         pill.classList.toggle("active", violatingZones.length > 0);
 
         const zoneNames = row.querySelector("[data-violation-zones]");
-
         if (zoneNames) {
           zoneNames.textContent = violatingZones
             .map(zone => `Zone ${zone.zone}`)
@@ -646,10 +658,82 @@
         }
       }
 
-      document.querySelectorAll("[data-machine-id]").forEach(row => {
-        const tick = () => refresh(row).then(updateSummary).catch(() => {});
-        tick();
-        setInterval(tick, 2000);
+      function renderAll() {
+        rows.forEach((row, key) => renderRow(row, cameras[key]));
+        updateSummary();
+      }
+
+      // Full state: sent on connect and after every reconnect.
+      CNCRealtime.on("snapshot", message => {
+        cameras = (message.data && message.data.cameras) || {};
+        renderAll();
+      });
+
+      const GROUPS = {
+        machine_status: "machine",
+        camera_status: "camera",
+        person_detection: "person",
+        phone_detection: "phone"
+      };
+      Object.keys(GROUPS).forEach(type => {
+        CNCRealtime.on(type, message => {
+          const key = message.camera_id;
+          if (!key) return;
+          (cameras[key] = cameras[key] || {})[GROUPS[type]] = message.data;
+          const row = rows.get(key);
+          if (row) {
+            renderRow(row, cameras[key]);
+            updateSummary();
+          }
+        });
+      });
+
+      // New safety event: add it to the event log without a page refresh.
+      CNCRealtime.on("detection_event", message => {
+        const body = document.getElementById("all-events-body");
+        const data = message.data || {};
+        if (body) {
+          const empty = body.querySelector("td.muted[colspan]");
+          if (empty) empty.closest("tr").remove();
+
+          const tr = document.createElement("tr");
+          tr.className = "event-live-new";
+          const cell = (text) => {
+            const td = document.createElement("td");
+            td.textContent = text;
+            return td;
+          };
+          const select = document.createElement("td");
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.disabled = true;
+          box.title = "Reload the page to select this new event";
+          select.append(box);
+
+          const type = document.createElement("td");
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = data.event_type || "";
+          type.append(tag);
+
+          const details = cell(data.details || "");
+          if (data.track_ids) {
+            details.append(document.createElement("br"));
+            const small = document.createElement("small");
+            small.textContent = `Track IDs: ${data.track_ids}`;
+            details.append(small);
+          }
+          const shot = document.createElement("td");
+          shot.className = "muted";
+          shot.textContent = "Saved \u2013 reload to open";
+
+          tr.append(select, cell(data.timestamp || ""),
+            cell(data.machine_name || "Unregistered machine"), type, details, shot);
+          body.prepend(tr);
+          while (body.children.length > 100) body.lastElementChild.remove();
+        }
+        const counter = document.querySelector('[data-stat="events"]');
+        if (counter) counter.textContent = Number(counter.textContent || 0) + 1;
       });
     })();
   </script>

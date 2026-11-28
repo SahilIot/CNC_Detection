@@ -44,6 +44,7 @@ LAN while the backend remains bound to localhost.
 - [Run locally](#run-locally)
 - [Run on a LAN server](#run-on-a-lan-server)
 - [Dashboard workflow](#dashboard-workflow)
+- [Continuous learning (AI Model Management)](#continuous-learning-ai-model-management)
 - [Zones and occupancy limits](#zones-and-occupancy-limits)
 - [Detection and safety behavior](#detection-and-safety-behavior)
 - [Events, screenshots, and persistent data](#events-screenshots-and-persistent-data)
@@ -64,6 +65,7 @@ CNC_Detection/
 │   ├── events/                  # CSV event log and screenshot management
 │   ├── monitoring/
 │   │   └── api.py               # Detection backend FastAPI application
+│   ├── realtime/                # WebSocket hub + change-detecting status monitor
 │   ├── safety/                  # Occupancy, absence, and violation rules
 │   ├── tracking/                # Duplicate suppression and track matching
 │   ├── tracking_configs/        # Tracker configuration
@@ -78,7 +80,8 @@ CNC_Detection/
     │   ├── db.py                # SQLite persistence helpers
     │   └── cnc.sqlite3          # Created/updated at runtime
     ├── monitoring/adapter.py    # HTTP client for the backend
-    ├── static/                  # Dashboard CSS and static assets
+    ├── realtime/                # Backend relay + browser WebSocket manager
+    ├── static/                  # Dashboard CSS/JS (realtime.js = WebSocket client)
     ├── templates/               # Dashboard and machine pages
     └── web/app.py               # Dashboard FastAPI application
 ```
@@ -420,6 +423,45 @@ environment variables, log handling, and restart behavior explicitly. Ensure
 the server has reliable power/network and that the configured account can
 read model files and write to the database/output directories.
 
+## Real-time updates (WebSocket)
+
+The dashboard no longer polls REST endpoints for status. Status is pushed:
+
+```text
+camera workers / training process / model registry
+        |  (sampled every 0.5-1 s, only CHANGES are published)
+        v
+cnc_backend  realtime.StatusMonitor -> RealtimeHub     ws://127.0.0.1:9000/ws
+        |  one WebSocket, auto-reconnect
+        v
+cnc_frontend realtime.BackendRelay -> ClientManager    ws://<dashboard>:8000/ws
+        |  (state cache = snapshot + events)
+        v
+browsers     static/realtime.js (reconnect, indicator, resync)
+```
+
+* **Snapshot first.** Every connection (and every reconnection) starts with a
+  full `snapshot` message, then only changes follow.
+* **Message format.** `{"type", "machine_id", "camera_id", "timestamp", "seq", "data"}`.
+  Types: `snapshot`, `machine_status`, `camera_status`, `person_detection`,
+  `phone_detection`, `monitoring_status`, `detection_event`, `training_status`,
+  `training_hardware`, `model_status`, `model_deployment`, `collection_status`,
+  `backend_status`, `heartbeat`, `pong`.
+* **Inference is never blocked.** Workers only call a non-blocking queue
+  operation when a safety event is logged. A slow or dead browser is dropped
+  (it reconnects and gets a fresh snapshot); it cannot delay other clients.
+* **No images or video** travel over the WebSocket; MJPEG streams and
+  screenshots keep their existing HTTP endpoints.
+* Reconnection uses exponential backoff (1 s up to 30 s). The page shows
+  **Connected**, **Reconnecting** or **Disconnected** (also shown when the CNC
+  backend itself is offline).
+* REST stays for actions and history: start/stop, settings, zones, image review,
+  training, approval/deployment, events, reports. The AI Models page still
+  fetches its tables with REST *when a pushed event says something changed*.
+
+No extra install is needed: `websockets` ships with `uvicorn[standard]`. If the
+dashboard is behind a reverse proxy, enable WebSocket upgrades for `/ws`.
+
 ## Dashboard workflow
 
 1. Open the dashboard and choose **Add Machine**.
@@ -442,6 +484,17 @@ read model files and write to the database/output directories.
 Zone polygons are saved per generated camera ID (`camera_01`, `camera_02`,
 etc.). Re-draw or update zones through the dashboard if the camera view or
 work area changes.
+
+## Continuous learning (AI Model Management)
+
+The backend can collect useful frames from the cameras, let an administrator
+review and correct the AI's annotations, train improved person/phone/pose
+models in a separate process, and compare them against the active models.
+New models are **never deployed automatically**: an administrator must
+approve and deploy them from **AI Models** in the dashboard header, and every
+deployment can be rolled back. See
+[docs/CONTINUOUS_LEARNING.md](docs/CONTINUOUS_LEARNING.md) for setup,
+settings and limitations.
 
 ## Zones and occupancy limits
 
@@ -557,7 +610,7 @@ The dashboard serves HTML pages and proxies selected backend resources:
 | `POST` | `/machines/{machine_id}/settings` | Update machine settings |
 | `POST` | `/machines/{machine_id}/stop` | Stop monitoring |
 | `POST` | `/machines/{machine_id}/delete` | Delete machine and backend outputs |
-| `GET` | `/api/machines/{machine_id}/status` | Machine runtime status |
+| `WS` | `/ws` | Real-time status stream for the dashboard (see [Real-time updates](#real-time-updates-websocket)) |
 | `POST` | `/api/camera-credentials` | Save credentials for an RTSP host |
 | `GET` | `/backend/detection/{camera_id}/stream` | Proxied MJPEG stream |
 | `GET` | `/backend/outputs/{file_path}` | Proxied screenshot/output |
@@ -573,6 +626,7 @@ The backend listens on port `9000` by default:
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | Health check |
+| `WS` | `/ws` | Real-time status/event stream (snapshot + changes), consumed by the dashboard |
 | `POST` | `/detection/preview` | Fetch a camera preview frame |
 | `POST` | `/detection/start` | Start a worker and optionally save zones |
 | `POST` | `/detection/{camera_id}/stop` | Stop a worker |
@@ -590,6 +644,37 @@ The interactive API documentation is available at `/docs` on each FastAPI
 service while it is running.
 
 ## Troubleshooting
+
+### Live video is seconds or minutes behind / dashboard shows "Reconnecting…"
+
+Press **Shift+D** on any dashboard page (or open it with `?diag=1`) to show the live diagnostics panel:
+frame age, how far the camera stream trails real time, inference/encode time, skipped frames, viewers,
+WebSocket reconnects, round-trip time and the backend event-loop lag. How to read it:
+
+- **Stream lag grows or "Resyncs" climbs** – the backend cannot decode/process the camera stream as fast as the
+  camera produces it. Over RTSP/TCP nothing is ever dropped for you, so the delay accumulates. The reader now
+  re-opens a stream that trails the camera by more than `CAMERA_MAX_LAG_SECONDS` (default 3, `0` disables),
+  but the real fix is less load: a lower-resolution sub-stream, fewer simultaneous cameras, or a GPU
+  (`INFERENCE_CONCURRENCY=1`–`2` stops many cameras from oversubscribing one GPU/CPU).
+- **Frame age is small but detections are late** – inference is slower than capture. The picture is always the
+  newest frame; boxes follow at the speed of the detector (`detections_age_ms`).
+- **Backend loop lag above ~200 ms** – something is starving the backend's event loop (CPU saturation);
+  WebSocket heartbeats are delayed by the same amount. A warning is logged when it exceeds 1 s.
+- Other settings: `LIVE_JPEG_QUALITY` (default 80), `LIVE_STREAM_MAX_FPS` (default 25) and `CAMERA_FFMPEG_OPTIONS`
+  (FFmpeg capture options; default is TCP plus low-latency flags). Collection images keep their own
+  `COLLECTION_JPEG_QUALITY` and are never taken from the live view.
+
+### `"WebSocket /ws" 403` / `connection rejected (403 Forbidden)` in the terminal
+
+- **Restart both services.** If the dashboard or backend was started before the WebSocket update, the old
+  process has no `/ws` route and answers 403 while the browser already loads the new JavaScript. Stop every
+  `python`/`uvicorn` process on ports 8000 and 9000 (`Get-NetTCPConnection -LocalPort 8000,9000`), then start again.
+  A healthy start prints `Realtime: WebSocket endpoint registered at /ws` (both processes) and
+  `Realtime: connected to backend stream ...` (dashboard).
+- **Opened through a proxy or alias?** The dashboard refuses pages whose `Origin` differs from the `Host` header
+  (localhost / 127.0.0.1 / ::1 on the same port are treated as the same). It logs
+  `Realtime: refused WebSocket ... Origin ... does not match Host ...`. Set
+  `CNC_WS_ALLOWED_ORIGINS=https://cnc.example.com,other-host:8000` to trust additional origins.
 
 ### `Could not import module` when starting Uvicorn
 

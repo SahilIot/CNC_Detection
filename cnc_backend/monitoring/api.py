@@ -2,23 +2,22 @@ import copy # copies conf. values
 import asyncio # Handles async streaming
 import logging
 import shutil # Delete camera directories
+import os
 import threading # Protects shared worker state
 import time 
 from types import SimpleNamespace # Creates a conf. object dynamically
 from types import ModuleType # helps executes modules while copying conf
 import json
-import httpx
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2 # encodes video frames as jpeg images
-from fastapi.responses import Response
 import torch # checks for GPU
 
 # web server,API error responses, streaming response, static file hosting, and request validation
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from fastapi import HTTPException
 
 import config
 from camera.worker import CameraWorker
@@ -27,14 +26,36 @@ from detection.pose_detector import PoseDetector
 from events.event_manager import EventManager
 from zones.zone_manager import ZoneManager
 
+from continuous_learning.api import create_router as create_learning_router
+from realtime import RealtimeHub, StatusMonitor, create_realtime_router
+
 app = FastAPI(title="CNC Detection API")
 logger = logging.getLogger(__name__)
+# Continuous-learning services are created at startup (see start_learning).
+# The router reads attributes from this namespace at request time.
+learning = SimpleNamespace(collector=None, deployments=None, trainer=None)
 workers: dict[str, CameraWorker] = {}
 workers_lock = threading.Lock()
 camera_start_locks: dict[str, threading.Lock] = {}
 screenshot_cleanup_stop = threading.Event()
 screenshot_cleanup_thread = None
 events = EventManager(config.outputs_dir)
+# Real-time status push (WebSocket /ws). The monitor samples workers/learning state
+# off the inference path and publishes only changes; see realtime/.
+hub = RealtimeHub()
+status_monitor = StatusMonitor(
+    hub,
+    get_workers=lambda: list(workers.values()),
+    get_learning=lambda: learning if getattr(learning, "db", None) is not None else None,
+    get_loop_lag=lambda: (round(loop_lag["now_ms"], 1), round(loop_lag["max_ms"], 1)),
+)
+hub.snapshot_provider = status_monitor.snapshot
+# Live-view JPEG encoding runs here, never on the event loop that also serves the WebSocket
+# heartbeats and REST calls (encoding 9 cameras inline starved the loop and its ping replies).
+stream_pool = ThreadPoolExecutor(max_workers=max(2, min(8, (os.cpu_count() or 2))), thread_name_prefix="live-jpeg")
+STREAM_MAX_FPS = float(os.getenv("LIVE_STREAM_MAX_FPS", "25"))
+loop_lag = {"now_ms": 0.0, "max_ms": 0.0}   # event-loop responsiveness, see loop_lag_probe()
+events.listener = status_monitor.on_log
 zones = ZoneManager(config.outputs_dir, config.zone_margin_px)
 app.mount("/outputs", StaticFiles(directory=config.outputs_dir), name="outputs")  # Security consideration only for trusted local network
 
@@ -59,6 +80,11 @@ def cleanup_old_screenshots():
     deleted = events.cleanup_old_screenshots(retention_days=15)
     if deleted:
         logger.info("Deleted %d screenshots older than 15 days", deleted)
+    if getattr(learning, "db", None) is not None:
+        from continuous_learning import retention
+        removed = retention.cleanup(learning.db, learning.storage, config)
+        if any(removed.values()):
+            logger.info("Learning image retention removed %s", removed)
 
 def run_screenshot_cleanup():
     while not screenshot_cleanup_stop.wait(24 * 60 * 60):
@@ -66,6 +92,19 @@ def run_screenshot_cleanup():
             cleanup_old_screenshots()
         except OSError:
             logger.exception("Could not complete scheduled screenshot cleanup")
+
+@app.on_event("startup")
+def start_learning():
+    """Start continuous learning. A failure here never stops live monitoring."""
+    from continuous_learning.services import build_services
+    try:
+        built = build_services(config)
+        learning.__dict__.update(built.__dict__)
+        logger.info("Continuous learning started (collection %s)",
+                    "enabled" if config.image_collection_enabled else "disabled")
+    except Exception:
+        logger.exception("Continuous learning could not start; live monitoring continues without it")
+
 
 @app.on_event("startup")
 def start_screenshot_cleanup():
@@ -79,9 +118,50 @@ def start_screenshot_cleanup():
     )
     screenshot_cleanup_thread.start()
 
+@app.on_event("startup")
+async def start_realtime():
+    """Bind the hub to the running event loop and start watching for status changes."""
+    hub.bind_loop(asyncio.get_running_loop())
+    asyncio.get_running_loop().create_task(loop_lag_probe())
+    status_monitor.start()
+    logging.getLogger("uvicorn.error").info("Realtime: status monitor started; WebSocket ready at /ws")
+
+
+async def loop_lag_probe(interval=0.25):
+    """How late the event loop wakes a 250 ms timer. Anything above ~100 ms means the loop is being
+    held up (by blocking work or CPU starvation) and WebSocket pings/heartbeats are late too."""
+    last_warn = 0.0
+    window_max = 0.0
+    window_started = time.monotonic()
+    while True:
+        before = time.monotonic()
+        await asyncio.sleep(interval)
+        lag = max(0.0, (time.monotonic() - before - interval) * 1000.0)
+        loop_lag["now_ms"] = lag
+        window_max = max(window_max, lag)
+        if time.monotonic() - window_started >= 5.0:
+            loop_lag["max_ms"], window_max, window_started = window_max, 0.0, time.monotonic()
+        if lag > 1000 and time.monotonic() - last_warn > 30:
+            last_warn = time.monotonic()
+            logging.getLogger("uvicorn.error").warning(
+                "Event loop was blocked for %.0f ms; WebSocket heartbeats and pings are delayed by the same "
+                "amount (CPU starvation or blocking work on the loop)", lag)
+
+
+@app.on_event("shutdown") 
+async def stop_realtime():
+    status_monitor.stop()
+    await hub.close_all()
+    stream_pool.shutdown(wait=False, cancel_futures=True)
+
+
 @app.on_event("shutdown") 
 def shutdown_workers():
     screenshot_cleanup_stop.set()
+    if learning.collector is not None:
+        learning.collector.stop()
+    if learning.trainer is not None:
+        learning.trainer.stop_scheduler()  # running training processes continue and are re-attached
     if screenshot_cleanup_thread is not None:
         screenshot_cleanup_thread.join(timeout=5)
     with workers_lock:
@@ -96,6 +176,55 @@ def choose_device():
         return 0, True
     return "cpu", False
 
+def live_model_path(task, configured_path):
+    # Production model chosen by the deployment manager, else the .env path
+    if learning.deployments is None:
+        return configured_path
+    try:
+        return learning.deployments.resolve_model_path(task, configured_path)
+    except Exception:
+        logger.exception("Could not resolve production %s model; using %s", task, configured_path)
+        return configured_path
+
+
+def new_detector(task, device, half):
+    if task == "phone":
+        return PhoneDetector(live_model_path("phone", config.phone_model_path), device, half,
+                             config.phone_confidence, config.phone_image_size, config.phone_class_id)
+    return PoseDetector(live_model_path("pose", config.head_pose_model_path), device, half,
+                        config.head_pose_confidence, config.head_pose_image_size,
+                        config.head_pose_keypoint_confidence, config.head_pose_keypoint_delta)
+
+
+def reload_live_models(task):
+ 
+    if task not in ("phone", "pose"):
+        return {"note": "The person model is not used by live monitoring; nothing to reload"}
+    device, half = choose_device()
+    with workers_lock:
+        active = [w for w in workers.values() if w.running]
+    results = {}
+    for worker in active:
+        try:
+            detector = new_detector(task, device, half)
+            frame = worker.latest_raw
+            if frame is not None:
+                if task == "phone":
+                    detector.detect_in_person(frame, 0, 0, frame.shape[1], frame.shape[0])
+                else:
+                    detector.model.predict(frame, imgsz=config.head_pose_image_size, device=device,
+                                           half=half, verbose=False)
+            if task == "phone":
+                worker.phone_detector = detector
+            else:
+                worker.pose_detector = detector  # tracker IDs restart for this camera
+            results[worker.camera_id] = "reloaded"
+        except Exception as exc:
+            logger.exception("Kept the previous %s model on %s", task, worker.camera_id)
+            results[worker.camera_id] = f"kept previous model: {exc}"
+    return results
+
+
 def make_worker(request: StartRequest):
     if request.zones:
         actual_zone_count = len(request.zones)
@@ -106,14 +235,14 @@ def make_worker(request: StartRequest):
         raise RuntimeError("At least one work zone is required")
     device, half = choose_device()
     phone_detector = PhoneDetector(
-        config.phone_model_path,
+        live_model_path("phone", config.phone_model_path),
         device,half,
         config.phone_confidence,
         config.phone_image_size,
         config.phone_class_id,
     )
     pose_detector = PoseDetector(
-        config.head_pose_model_path,
+        live_model_path("pose", config.head_pose_model_path),
         device,
         half,
         config.head_pose_confidence,
@@ -153,6 +282,7 @@ def make_worker(request: StartRequest):
         pose_detector,
         events,
         zones,
+        collector=learning.collector,
     )
     if not worker.prepare():
         raise RuntimeError("Camera worker could not prepare the camera or zones")
@@ -231,6 +361,7 @@ def start_detection(request: StartRequest):
 
         with workers_lock:
             workers[request.camera_id] = worker
+    status_monitor.poke()
     return {"camera_id": request.camera_id, "running": True}
 
 @app.post("/detection/preview")
@@ -269,6 +400,7 @@ def stop_detection(camera_id: str):
             worker.running = False
             if worker.reader is not None:
                 worker.reader.stop()
+    status_monitor.poke()
     return {"camera_id": camera_id, "running": False}
 
 @app.delete("/detection/{camera_id}")
@@ -330,6 +462,16 @@ def save_detection_zones(camera_id: str, request: ZoneSaveRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"saved": True, "count": len(request.zones)}
 
+@app.get("/detection/{camera_id}/diagnostics")
+def detection_diagnostics(camera_id: str):
+    with workers_lock:
+        worker = workers.get(camera_id)
+    if worker is None:
+        raise HTTPException(404, "Detection camera is not running")
+    return dict(worker.diagnostics(), loop_lag_ms=round(loop_lag["now_ms"], 1),
+                loop_lag_max_ms=round(loop_lag["max_ms"], 1))
+
+
 @app.get("/detection/{camera_id}/stream")
 async def detection_stream(camera_id: str, request: Request):
     with workers_lock:
@@ -337,26 +479,44 @@ async def detection_stream(camera_id: str, request: Request):
     if worker is None:
         raise HTTPException(404, "Detection camera is not running")
 
+    loop = asyncio.get_running_loop()
+    min_interval = 1.0 / STREAM_MAX_FPS if STREAM_MAX_FPS > 0 else 0.0
+
     async def frames():
-        while worker.running and worker.reader is not None:
-            if await request.is_disconnected():
-                break
-            frame = worker.get_display()
-            if frame is None:
-                await asyncio.sleep(0.05)
-                continue
-            success, encoded = cv2.imencode(".jpg", frame)
-            if not success:
-                raise RuntimeError(f"Could not encode stream frame for {camera_id}")
-            
-            yield (b"--frame\r\n"
-                b"Content-Type: image/jpeg\r\n\r\n"
-                + encoded.tobytes()
-                + b"\r\n"
-            )
-            await asyncio.sleep(0.04)
+        # Freshness over completeness: each iteration sends the newest processed frame, never a
+        # backlog. A slow viewer simply skips frames; nothing accumulates here.
+        worker.stream_clients += 1
+        logger.info("Live stream opened for %s (%d viewer(s))", camera_id, worker.stream_clients)
+        last_seq = -1
+        try:
+            while worker.running and worker.reader is not None:
+                if await request.is_disconnected():
+                    break
+                started = time.monotonic()
+                item = await loop.run_in_executor(stream_pool, worker.get_jpeg, last_seq)
+                if item is None:
+                    await asyncio.sleep(0.01)
+                    continue
+                jpeg, last_seq, meta = item
+                # Content-Length lets the browser paint the frame as soon as its bytes arrive instead
+                # of waiting for the next boundary.
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                       + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+                pause = min_interval - (time.monotonic() - started)
+                if pause > 0:
+                    await asyncio.sleep(pause)
+        finally:
+            worker.stream_clients = max(0, worker.stream_clients - 1)
+            logger.info("Live stream closed for %s (%d viewer(s))", camera_id, worker.stream_clients)
 
     return StreamingResponse(
         frames(),
         media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "X-Accel-Buffering": "no"},
     )
+
+
+# Continuous learning endpoints (/learning/*); defined last so reload_live_models exists.
+app.include_router(create_learning_router(learning, reload_live_models))
+# WebSocket status stream (/ws)
+app.include_router(create_realtime_router(hub))
