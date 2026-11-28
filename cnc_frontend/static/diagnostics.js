@@ -28,6 +28,7 @@
     var s = window.CNCLive && CNCLive.stats();
     if (!s) return "";
     return "<div class='diag-line'>Browser video: <b>" + s.state + "</b> &middot; " + num(s.fps, " fps", 1) +
+      " &middot; capture-to-display " + num(s.displayLatencyMs, " ms") + " (max " + num(s.displayLatencyMax, " ms") + ")" +
       " &middot; frame gap " + num(s.receiveGapMs, " ms") + " &middot; decode+paint " + num(s.paintMs, " ms") +
       " &middot; skipped in browser " + s.droppedInBrowser + " &middot; stream reconnects " + s.reconnects + "</div>";
   }

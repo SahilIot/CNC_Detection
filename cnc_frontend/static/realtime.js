@@ -31,7 +31,7 @@
   var lastMessageAt = 0;
   var pageClosing = false;
   var diag = { reconnects: 0, openedAt: 0, lastCloseCode: null, lastCloseReason: "", lastCloseAt: 0,
-               rttMs: null, messages: 0 };
+               rttMs: null, messages: 0, clockOffsetMs: null };
   var PING_EVERY_MS = 10000;
 
   var LABELS = { connected: "Connected", connecting: "Connecting…",
@@ -84,7 +84,15 @@
     }
     if (message.type === "pong") {
       var sent = message.data && Number(message.data.client_time);
-      if (sent) diag.rttMs = Date.now() - sent;   // browser -> dashboard -> browser, same clock
+      if (sent) {
+        diag.rttMs = Date.now() - sent;   // browser -> dashboard -> browser, same clock
+        // NTP-style estimate of (server clock - browser clock), assuming a symmetric path.
+        var serverMs = Date.parse(message.timestamp);
+        if (serverMs) {
+          var offset = serverMs - (sent + diag.rttMs / 2);
+          diag.clockOffsetMs = diag.clockOffsetMs === null ? offset : diag.clockOffsetMs * 0.7 + offset * 0.3;
+        }
+      }
       return;
     }
     if (message.type === "heartbeat") return;
@@ -197,7 +205,7 @@
     diagnostics: function () {
       return { state: state, backendOnline: info.backend, reconnects: diag.reconnects,
                lastMessageAgoMs: lastMessageAt ? Date.now() - lastMessageAt : null,
-               rttMs: diag.rttMs, lastCloseCode: diag.lastCloseCode, lastCloseReason: diag.lastCloseReason,
+               rttMs: diag.rttMs, clockOffsetMs: diag.clockOffsetMs, lastCloseCode: diag.lastCloseCode, lastCloseReason: diag.lastCloseReason,
                lastCloseAgoMs: diag.lastCloseAt ? Date.now() - diag.lastCloseAt : null,
                messages: diag.messages, attempt: info.attempt };
     }

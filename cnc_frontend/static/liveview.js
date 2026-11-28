@@ -36,7 +36,7 @@
     var pending = null, rendering = false, objectUrl = null;
     var lastByteAt = 0, lastFrameAt = 0;
     var stats = { frames: 0, droppedInBrowser: 0, receiveGapMs: null, paintMs: null, reconnects: 0,
-                  fps: 0, state: "connecting" };
+                  fps: 0, state: "connecting", displayLatencyMs: null, displayLatencyMax: 0, latencySamples: [] };
     var fpsFrames = 0, fpsSince = performance.now();
 
     function fallback() {
@@ -52,6 +52,17 @@
       img.src = next;
       var done = function () {
         stats.paintMs = Math.round((performance.now() - item.receivedAt) * 10) / 10;
+        // capture-to-display latency: browser wall clock now, minus camera capture time (backend clock),
+        // corrected by the clock offset measured over the WebSocket (0 when both run on one machine).
+        if (item.capturedMs) {
+          var rt = window.CNCRealtime && CNCRealtime.diagnostics();
+          var offset = rt && rt.clockOffsetMs ? rt.clockOffsetMs : 0;
+          var latency = Math.round(Date.now() + offset - item.capturedMs);
+          stats.displayLatencyMs = latency;
+          stats.displayLatencyMax = Math.max(stats.displayLatencyMax, latency);
+          stats.latencySamples.push(latency);
+          if (stats.latencySamples.length > 600) stats.latencySamples.shift();
+        }
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = next;
         rendering = false;
@@ -60,14 +71,14 @@
       (img.decode ? img.decode() : Promise.resolve()).then(done, done);
     }
 
-    function onFrame(bytes) {
+    function onFrame(bytes, capturedMs) {
       var now = performance.now();
       if (lastFrameAt) stats.receiveGapMs = Math.round(now - lastFrameAt);
       lastFrameAt = now;
       stats.frames += 1; fpsFrames += 1;
       if (now - fpsSince >= 1000) { stats.fps = Math.round(fpsFrames * 1000 / (now - fpsSince) * 10) / 10; fpsFrames = 0; fpsSince = now; }
       if (pending) stats.droppedInBrowser += 1;   // replaced before it was ever shown
-      pending = { blob: new Blob([bytes], { type: "image/jpeg" }), receivedAt: now };
+      pending = { blob: new Blob([bytes], { type: "image/jpeg" }), receivedAt: now, capturedMs: capturedMs };
       paintNext();
     }
 
@@ -80,7 +91,8 @@
         if (!match) return false;                      // server without per-frame length
         var length = parseInt(match[1], 10), start = end + 4;
         if (buf.length < start + length) return true;  // wait for the rest of the frame
-        onFrame(buf.slice(start, start + length));
+        var cap = /x-captured-ms:\s*(\d+)/i.exec(header);
+        onFrame(buf.slice(start, start + length), cap ? parseInt(cap[1], 10) : 0);
         buf = buf.subarray(start + length);
         // drop the CRLF that follows the body before the next "--frame" line
         if (buf.length >= 2 && buf[0] === 13 && buf[1] === 10) buf = buf.subarray(2);
@@ -143,6 +155,11 @@
     });
 
     this.stats = function () { return stats; };
+    this.latencyReport = function () {
+      var xs = stats.latencySamples.slice().sort(function (a, b) { return a - b; });
+      if (!xs.length) return null;
+      return { samples: xs.length, p50: xs[Math.floor(xs.length * 0.5)], p95: xs[Math.floor(xs.length * 0.95)], max: xs[xs.length - 1] };
+    };
     this.stop = stop;
     if (!window.fetch || !window.AbortController || !window.ReadableStream || !window.TextDecoder) fallback();
     else connect();
@@ -156,6 +173,7 @@
   }
   window.CNCLive = {
     stats: function () { return views.length ? views[0].stats() : null; },
+    latencyReport: function () { return views.length ? views[0].latencyReport() : null; },
     init: init
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();

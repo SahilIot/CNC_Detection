@@ -500,8 +500,12 @@ async def detection_stream(camera_id: str, request: Request):
                 jpeg, last_seq, meta = item
                 # Content-Length lets the browser paint the frame as soon as its bytes arrive instead
                 # of waiting for the next boundary.
+                # X-Captured-Ms: camera capture time (UTC epoch ms) so the browser can measure
+                # capture-to-display latency; X-Frame-No identifies the frame.
                 yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                       + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+                       + str(len(jpeg)).encode()
+                       + b"\r\nX-Captured-Ms: " + str(int(meta["captured_utc"] * 1000)).encode()
+                       + b"\r\nX-Frame-No: " + str(last_seq).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
                 pause = min_interval - (time.monotonic() - started)
                 if pause > 0:
                     await asyncio.sleep(pause)
