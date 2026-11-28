@@ -665,7 +665,10 @@
 
       // Full state: sent on connect and after every reconnect.
       CNCRealtime.on("snapshot", message => {
-        cameras = (message.data && message.data.cameras) || {};
+        const data = message.data || {};
+        // Backend link down and no known cameras: keep the server-rendered state, do not show everything as stopped.
+        if (data.backend_connected === false && !Object.keys(data.cameras || {}).length) return;
+        cameras = data.cameras || {};
         renderAll();
       });
 

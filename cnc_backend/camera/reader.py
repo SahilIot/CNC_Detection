@@ -81,7 +81,7 @@ class CameraReader(threading.Thread):
             pass
         while not self.stop_event.is_set():
             attempt += 1
-            print(f"[{self.camera_id}] {reason}, reconnecting (attempt {attempt})...")
+            print(f"[camera->backend {self.camera_id}] {reason}, reconnecting (attempt {attempt})...")
             cap = cv2.VideoCapture(self.source)
             if cap.isOpened():
                 ok, _ = cap.read()
@@ -93,7 +93,7 @@ class CameraReader(threading.Thread):
                     self.cap = cap
                     self.connected = True
                     self._stream_origin = None  # re-anchor lag measurement on the new session
-                    print(f"[{self.camera_id}] reconnected after {attempt} attempt(s)")
+                    print(f"[camera->backend {self.camera_id}] reconnected after {attempt} attempt(s)")
                     return True
             cap.release()
             # Sleep in small steps so stop() is honoured quickly.
@@ -103,10 +103,6 @@ class CameraReader(threading.Thread):
         return False
 
     def _measure_lag(self, now):
-        """Seconds the stream position trails wall-clock time since the stream was anchored.
-
-        Uses the container timestamp (CAP_PROP_POS_MSEC), not frame counts, so it stays correct for
-        cameras whose real frame rate differs from the advertised one. None when unavailable."""
         try:
             position = self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
         except Exception:

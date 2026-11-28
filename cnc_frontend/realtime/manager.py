@@ -98,7 +98,7 @@ class ClientManager:
                 client.queue.put_nowait(message)
             except asyncio.QueueFull:
                 client.dropped = True
-                logger.warning("Realtime: browser %s is too slow; dropping it", client.id)
+                logger.warning("Realtime[browser->dashboard]: browser %s is too slow; dropping it", client.id)
                 asyncio.get_running_loop().create_task(self._drop(client, 1013))
 
     async def _drop(self, client, code=1000):
@@ -132,16 +132,16 @@ class ClientManager:
         if not allowed:
             # Accept, then close with a policy-violation code: a browser sees a clear close code
             # (1008) instead of an anonymous HTTP 403, and the server log says why.
-            logger.warning("Realtime: refused WebSocket from %s: %s. If the dashboard is behind a proxy "
+            logger.warning("Realtime[browser->dashboard]: refused WebSocket from %s: %s. If the dashboard is behind a proxy "
                            "or alias, add the page's origin to CNC_WS_ALLOWED_ORIGINS", peer, why)
             await websocket.accept()
             await websocket.close(code=1008, reason="origin not allowed")
             return
-        logger.debug("Realtime: connection attempt from %s (%s)", peer, why)
+        logger.debug("Realtime[browser->dashboard]: connection attempt from %s (%s)", peer, why)
         await websocket.accept()
         client = _Client(websocket, next(self._ids))
         self._clients.add(client)  # register first so nothing is missed after the snapshot
-        logger.info("Realtime: browser %s connected from %s (%d connected)", client.id, peer, len(self._clients))
+        logger.info("Realtime[browser->dashboard]: browser %s connected from %s (%d connected)", client.id, peer, len(self._clients))
         sender = None
         end_reason = "disconnected"
         try:
@@ -168,9 +168,9 @@ class ClientManager:
             end_reason = "dropped (too slow or timed out)"
         except Exception:
             end_reason = "error"
-            logger.warning("Realtime: browser %s ended with an unexpected error", client.id, exc_info=True)
+            logger.warning("Realtime[browser->dashboard]: browser %s ended with an unexpected error", client.id, exc_info=True)
         finally:
-            logger.info("Realtime: browser %s %s (%d connected)", client.id, end_reason,
+            logger.info("Realtime[browser->dashboard]: browser %s %s (%d connected)", client.id, end_reason,
                         max(len(self._clients) - 1, 0))
             self._clients.discard(client)
             client.dropped = True

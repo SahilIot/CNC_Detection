@@ -120,12 +120,12 @@ class RealtimeHub:
 
     async def serve(self, websocket: WebSocket):
         peer = "%s:%s" % (websocket.client.host, websocket.client.port) if websocket.client else "unknown"
-        logger.debug("Realtime: connection attempt from %s", peer)
+        logger.debug("Realtime[dashboard->backend]: connection attempt from %s", peer)
         await websocket.accept()
         client = _Client(websocket, next(self._ids))
         # Register BEFORE building the snapshot so no event is missed in between.
         self._clients.add(client)
-        logger.info("Realtime: client %s connected from %s (%d connected)", client.id, peer, len(self._clients))
+        logger.info("Realtime[dashboard->backend]: client %s connected from %s (%d connected)", client.id, peer, len(self._clients))
         sender = None
         end_reason = "disconnected"
         try:
@@ -152,9 +152,9 @@ class RealtimeHub:
             end_reason = "dropped (too slow or timed out)"
         except Exception:
             end_reason = "error"
-            logger.warning("Realtime: client %s ended with an unexpected error", client.id, exc_info=True)
+            logger.warning("Realtime[dashboard->backend]: client %s ended with an unexpected error", client.id, exc_info=True)
         finally:
-            logger.info("Realtime: client %s %s (%d connected)", client.id, end_reason,
+            logger.info("Realtime[dashboard->backend]: client %s %s (%d connected)", client.id, end_reason,
                         max(len(self._clients) - 1, 0))
             self._clients.discard(client)
             client.dropped = True
@@ -172,7 +172,7 @@ class RealtimeHub:
 
 def create_realtime_router(hub):
     router = APIRouter()
-    logger.info("Realtime: WebSocket endpoint registered at /ws")
+    logger.info("Realtime[dashboard->backend]: WebSocket endpoint registered at /ws")
 
     @router.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket):

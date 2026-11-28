@@ -129,7 +129,7 @@ class BackendRelay:
         now = time.monotonic()
         if reason != self._last_log_reason or now - self._last_log_at > LOG_REPEAT_SECONDS:
             self._last_log_reason, self._last_log_at = reason, now
-            logger.warning("Realtime: backend stream %s unavailable: %s%s", self.url, reason,
+            logger.warning("Realtime[dashboard->backend]: stream %s unavailable: %s%s", self.url, reason,
                            (" -- " + hint) if hint else "")
 
     async def _run(self):
@@ -138,11 +138,11 @@ class BackendRelay:
         while True:
             hint = None
             try:
-                logger.debug("Realtime: connecting to backend stream %s", self.url)
+                logger.debug("Realtime[dashboard->backend]: connecting to %s", self.url)
                 async with websockets.connect(self.url, ping_interval=20, ping_timeout=20,
                                               max_size=2 ** 20, open_timeout=5) as backend:
                     delay = RECONNECT_MIN
-                    logger.info("Realtime: connected to backend stream %s", self.url)
+                    logger.info("Realtime[dashboard->backend]: connected to %s", self.url)
                     self._last_log_reason = None
                     async for raw in backend:
                         self._handle(raw)
@@ -161,8 +161,8 @@ class BackendRelay:
                 else:
                     reason = f"{exc.__class__.__name__}: {exc}"
             self._log_down(reason, hint)
-            # Link is down: mark the cached data stale and tell the browsers.
-            self.state = empty_state() if self.backend_connected else self.state
+            # Link is down. Keep the last known state (new browsers still see which cameras were running);
+            # snapshots carry backend_connected=false so pages show it as possibly stale, not as stopped.
             self._set_backend(False, reason)
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX if hint is None else REJECTED_RECONNECT)

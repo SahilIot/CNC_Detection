@@ -11,8 +11,10 @@
 
 /* Camera stream dropped but the machine is still monitoring. */
 .status.camera-lost { color: #fbbf24; }
-body[data-backend="offline"] .machines-table tbody,
-body[data-backend="offline"] .zone-statuses { opacity: .55; }
+body[data-live="off"] .machines-table tbody,
+body[data-live="off"] .zone-statuses { opacity: .55; }
+body[data-live="off"] .zone-statuses::after { content: "Live counts paused - showing last known values"; display: block;
+  margin-top: 6px; font-size: 12px; color: #fbbf24; }
 .event-live-new { animation: rt-flash 2.5s ease-out; }
 @keyframes rt-flash { from { background: rgba(245, 158, 11, .25); } to { background: transparent; } }
 

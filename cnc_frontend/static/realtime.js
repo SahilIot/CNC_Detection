@@ -24,7 +24,7 @@
   var statusHandlers = [];
   var socket = null;
   var state = "connecting";
-  var info = { backend: true, attempt: 0, nextRetryMs: 0 };
+  var info = { backend: true, backendReason: "", attempt: 0, nextRetryMs: 0 };
   var attempts = 0;
   var retryTimer = null;
   var neverOpened = 0;
@@ -41,17 +41,24 @@
     var offlineBackend = state === "connected" && info.backend === false;
     var shown = offlineBackend ? "disconnected" : state;
     var label = offlineBackend ? "Disconnected" : LABELS[state];
+    // Say WHICH link is down: browser <-> dashboard, or dashboard <-> backend (cameras are separate).
     var title = offlineBackend
-      ? "Dashboard is reachable but the CNC backend is offline"
+      ? "Dashboard <-> backend link is down" + (info.backendReason ? " (" + info.backendReason + ")" : "") +
+        ". The browser connection is fine; cameras keep running on the backend. Last known values are shown."
       : state === "connected" ? "Live updates are being pushed to this page"
-      : "Live updates paused; retrying automatically";
+      : "Browser <-> dashboard WebSocket is down" + (diag.lastCloseCode !== null ? " (last close code " + diag.lastCloseCode + ")" : "") +
+        ". Retrying automatically; cameras and monitoring are not affected. Last known values are shown.";
     document.querySelectorAll("[data-rt-indicator]").forEach(function (el) {
       el.dataset.state = shown;
       el.title = title;
       var text = el.querySelector("[data-rt-label]");
       if (text) text.textContent = label;
     });
-    if (document.body) document.body.dataset.backend = offlineBackend ? "offline" : "online";
+    if (document.body) {
+      document.body.dataset.backend = offlineBackend ? "offline" : "online";
+      // "off" = shown numbers may be older than the video; styles dim them (see realtime.css)
+      document.body.dataset.live = (state === "connected" && !offlineBackend) ? "on" : "off";
+    }
   }
 
   function setState(next) {
@@ -77,9 +84,11 @@
     if (!message || !message.type) return;
     if (message.type === "snapshot") {
       info.backend = message.data ? message.data.backend_connected !== false : true;
+      if (info.backend) info.backendReason = "";
       paintIndicators();
     } else if (message.type === "backend_status") {
       info.backend = !!(message.data && message.data.connected);
+      info.backendReason = info.backend ? "" : ((message.data && message.data.reason) || "");
       paintIndicators();
     }
     if (message.type === "pong") {
@@ -107,7 +116,9 @@
     attempts += 1;
     info.attempt = attempts;
     info.nextRetryMs = delay;
-    setState(attempts >= DISCONNECTED_AFTER_ATTEMPTS || navigator.onLine === false ? "disconnected" : "reconnecting");
+    // Only real failed connection attempts decide this. navigator.onLine is NOT consulted: on a LAN
+    // without internet (camera network) several browsers report "offline" while localhost works fine.
+    setState(attempts >= DISCONNECTED_AFTER_ATTEMPTS ? "disconnected" : "reconnecting");
     retryTimer = setTimeout(function () { retryTimer = null; open(); }, delay);
   }
 
@@ -180,8 +191,13 @@
     }
   }, 10000);
 
+  // The browser's online/offline flag is unreliable (it flickers on LAN-only networks and says nothing
+  // about the dashboard). A healthy socket must never be closed because of it; real failures are caught by
+  // the socket itself (close/error) and by the stale-link watchdog below.
   window.addEventListener("online", reconnectNow);
-  window.addEventListener("offline", function () { if (socket) { try { socket.close(); } catch (e) {} } setState("disconnected"); });
+  window.addEventListener("offline", function () {
+    if (window.console) console.info("[CNCRealtime] browser reported 'offline'; keeping the WebSocket (it closes by itself if the link is really down)");
+  });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) reconnectNow(); });
   // Close cleanly on navigation so the server frees the connection immediately;
   // reopen if the page comes back from the back/forward cache.

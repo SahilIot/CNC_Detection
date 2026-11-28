@@ -1095,7 +1095,12 @@
       }
 
       CNCRealtime.on("snapshot", message => {
-        cam = ((message.data && message.data.cameras) || {})[cameraId] || {};
+        const data = message.data || {};
+        const known = (data.cameras || {})[cameraId];
+        // Backend link down and nothing known about this camera: keep what the server rendered
+        // instead of showing a running machine as stopped.
+        if (!known && data.backend_connected === false) return;
+        cam = known || {};
         render();
       });
       const GROUPS = { machine_status: "machine", camera_status: "camera",
