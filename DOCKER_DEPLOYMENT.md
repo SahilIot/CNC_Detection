@@ -12,6 +12,17 @@ application's routes, WebSocket behaviour or Origin check is changed by Docker.
 
 Port 9000 is not used (Graylog commonly owns it). Running the app without Docker still defaults to 9000.
 
+## Quick start (CPU, no extra files)
+```bash
+cp .env.example .env                                  # optional
+mkdir -p cnc_backend/models && sudo chown -R 1000:1000 cnc_backend/models   # then copy your .pt weights in
+docker compose build && docker compose up -d
+docker compose ps                                     # wait for "healthy", then open http://localhost:8000
+docker compose down                                   # stop; your data is kept
+```
+`.env` stays on your computer: it is git-ignored and excluded from the image, so no camera passwords or tokens are baked in.
+Everything is read from it at start-up. Variables the application does not use are ignored.
+
 ## Requirements
 - Linux x86-64 (also works on Windows/macOS with Docker Desktop, but USB cameras and GPU pass-through are Linux-only here).
 - Docker Engine 24+ with the Compose plugin v2 (`docker compose version`). Install: <https://docs.docker.com/engine/install/>.

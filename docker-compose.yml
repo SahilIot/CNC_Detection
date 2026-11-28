@@ -23,6 +23,11 @@ services:
   backend:
     <<: *app
     working_dir: /app/cnc_backend
+    env_file:                                              # later file wins, as when running without Docker
+      - path: .env
+        required: false
+      - path: cnc_backend/.env
+        required: false
     command: ["uvicorn", "monitoring.api:app", "--host", "0.0.0.0", "--port", "${CNC_BACKEND_PORT:-9001}"]
     environment:
       LEARNING_DATA_DIR: /app/cnc_backend/data/learning

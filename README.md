@@ -124,64 +124,38 @@ Set-Location C:\Users\Sahil\Downloads\CNC_Detection
 
 ## Run with Docker
 
-Docker Compose runs the dashboard and detection backend as separate
-containers built from the same image. Install Docker Desktop (Windows or
-macOS) or Docker Engine with the Compose plugin (Linux), then open a terminal
-in the project root.
+Docker runs the dashboard and the detection backend as two containers built from one image. Nothing else needs to be
+installed. Full guide (GPU, USB cameras, GitHub Container Registry, troubleshooting): [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md).
 
-The YOLO weights are not included in the image or repository. Before starting
-monitoring, place the weights in `cnc_backend\models\`:
+1. **Install Docker** (Docker Desktop on Windows/macOS, Docker Engine + Compose plugin on Linux).
+2. **Add the YOLO weights.** They are not in the image or the repository. Put them in `cnc_backend/models/`
+   (default names `yolo11n.pt`, `yolo12n.pt`, `yolo11n-pose.pt`; on Linux also run `sudo chown -R 1000:1000 cnc_backend/models`).
+3. **Optional settings:** `cp .env.example .env` and edit it. `.env` is for this computer only: it is never committed and never
+   copied into the image.
+4. **Build and start:**
+   ```bash
+   docker compose build
+   docker compose up -d
+   ```
+5. **Open** <http://localhost:8000> and add your cameras (RTSP URLs) in the dashboard.
 
-```text
-cnc_backend\models\yolo11l.pt
-cnc_backend\models\yolo12n.pt
-cnc_backend\models\yolo11n-pose.pt
+Everyday commands:
+
+```bash
+docker compose ps          # is it running / healthy?
+docker compose logs -f     # live logs
+docker compose down        # stop WITHOUT deleting data
+docker compose up -d       # start again
 ```
 
-These are the default person, phone, and pose model paths. The backend
-container reads configuration from the project-root `.env` and
-`cnc_backend\.env` files (the backend-specific file takes precedence), just
-as it does when run locally. If using different filenames, set `MODEL_PATH`,
-`PHONE_MODEL_PATH`, and `HEAD_POSE_MODEL_PATH` in one of those local files to
-their paths inside the container, for example:
+The dashboard reaches the backend at `http://backend:9001` (the Compose service name). The backend is published only on
+`127.0.0.1:9001`; the dashboard on port `8000` for all network interfaces (restrict LAN access with a firewall if needed).
+GPU and USB cameras are optional extra Compose files, described in DOCKER_DEPLOYMENT.md; the CPU setup above needs neither.
 
-```dotenv
-MODEL_PATH=/app/cnc_backend/models/person.pt
-PHONE_MODEL_PATH=/app/cnc_backend/models/phone.pt
-HEAD_POSE_MODEL_PATH=/app/cnc_backend/models/pose.pt
-```
-
-Keep model files and `.env` files private; they are excluded from the image
-build context.
-
-Build the image and start both services:
-
-```powershell
-docker compose up --build -d
-```
-
-Open <http://localhost:8000>. The dashboard reaches the backend using the
-internal Compose address `http://backend:9001`; the backend API is published
-only on `127.0.0.1:9001` on the host. Full Docker instructions (GPU, USB cameras,
-persistent data, GitHub Container Registry): see [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md). The dashboard is published on port
-`8000` on all host interfaces, so restrict LAN access with the host firewall
-when needed.
-
-Useful commands:
-
-```powershell
-docker compose logs -f
-docker compose stop
-docker compose up -d
-docker compose down
-```
-
-The `frontend-data` named volume preserves the dashboard's SQLite database,
-including saved machine settings and camera credentials. The
-`cnc_backend\data\outputs` bind mount preserves zones, event CSV files, and
-screenshots in the project directory. Back up both before moving or removing
-the deployment. `docker compose down -v` also removes the database volume and
-should only be used when you intend to delete that saved data.
+Your data lives in Docker volumes and survives `down` and re-creation: `backend-data` (events, screenshots, zones, learning
+database and images) and `dashboard-data` (the dashboard database with machines and camera settings). Model weights stay in
+`cnc_backend/models/` on your disk. **`docker compose down -v` deletes the volumes**; use it only if you want to erase that data.
+Back up before moving or removing a deployment.
 
 To deploy to another device, install Docker there and transfer the project
 files, the required model weights, and any local `.env` configuration; then
