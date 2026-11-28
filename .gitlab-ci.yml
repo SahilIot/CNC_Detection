@@ -1,41 +1,63 @@
-# Builds the CNC Detection image and pushes it to this project's GitLab Container Registry on every push to main.
-# Uses only GitLab's predefined variables (CI_REGISTRY, CI_REGISTRY_IMAGE, CI_REGISTRY_USER, CI_REGISTRY_PASSWORD,
-# CI_COMMIT_SHORT_SHA): nothing secret is written in this file.
-# Requirements you must check in GitLab (not assumed): Container Registry enabled (Settings > General > Visibility),
-# and a runner that can run Docker images (the shared gitlab.com runners can). Kaniko needs no privileged mode.
-stages: [build]
+# Builds the CNC Detection Docker image and pushes it to this project's GitLab Container Registry:
+#   registry.gitlab.com/new-era-machine-group/cnc_detection   (= $CI_REGISTRY_IMAGE)
+#
+# - build-cpu : every push to main. Tags: <short commit SHA> and latest.
+# - build-gpu : manual (play button) on main. CUDA torch. Tags: <short SHA>-cu121 and latest-cu121.
+#
+# Method: Docker Buildx (BuildKit) with the docker:dind service, the method GitLab documents for hosted runners.
+# Credentials are GitLab's predefined CI_REGISTRY_* variables; nothing secret is stored in this file.
+#
+# NOT fixable from this file (account / runner side):
+#  * "Verify your identity to run this pipeline": the GitLab.com account that pushed must complete identity verification.
+#  * The Container Registry must be enabled for the project.
+#  * The runner must be a Docker executor that allows privileged docker:dind (GitLab.com hosted runners do).
 
-.kaniko:
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+stages:
+  - build
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  IMAGE: $CI_REGISTRY_IMAGE
+
+.buildx:
   stage: build
-  image:
-    name: gcr.io/kaniko-project/executor:debug
-    entrypoint: [""]
+  image: docker:cli
+  services:
+    - docker:dind
+  timeout: 1h
   before_script:
-    - mkdir -p /kaniko/.docker
-    - >
-      printf '{"auths":{"%s":{"auth":"%s"}}}' "$CI_REGISTRY"
-      "$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')" > /kaniko/.docker/config.json
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker buildx create --use --driver docker-container --name builder
+    - docker buildx inspect --bootstrap
+  after_script:
+    - docker buildx rm builder || true
 
 build-cpu:
-  extends: .kaniko
+  extends: .buildx
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == "main"
   script:
     - >
-      /kaniko/executor --context "$CI_PROJECT_DIR" --dockerfile "$CI_PROJECT_DIR/Dockerfile"
-      --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
-      --destination "$CI_REGISTRY_IMAGE:latest"
+      docker buildx build
+      --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+      --tag "$IMAGE:$CI_COMMIT_SHORT_SHA"
+      --tag "$IMAGE:latest"
+      --push .
 
-# Optional CUDA image, started by hand from the pipeline page (large; only if you run NVIDIA GPUs).
 build-gpu:
-  extends: .kaniko
+  extends: .buildx
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == "main"
       when: manual
       allow_failure: true
   script:
     - >
-      /kaniko/executor --context "$CI_PROJECT_DIR" --dockerfile "$CI_PROJECT_DIR/Dockerfile"
+      docker buildx build
       --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
-      --destination "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA-cu121"
-      --destination "$CI_REGISTRY_IMAGE:latest-cu121"
+      --tag "$IMAGE:$CI_COMMIT_SHORT_SHA-cu121"
+      --tag "$IMAGE:latest-cu121"
+      --push .
