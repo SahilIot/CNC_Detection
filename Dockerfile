@@ -27,8 +27,20 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install --index-url "${TORCH_INDEX_URL}" torch torchvision \
     && python -m pip install -r requirements.txt
 
+# Starting ("baseline") models, baked into the image so no external models folder is needed. Read-only and owned by root:
+# the app user can read them but training/deployment can never overwrite them. The model registry references them in
+# place as version 0; trained models live in the data volume (LEARNING_MODELS_DIR), never here.
+COPY baseline_models /opt/cnc/baseline_models
+RUN cd /opt/cnc/baseline_models && sha256sum -c SHA256SUMS \
+    && rm -f README.txt \
+    && chown -R root:root /opt/cnc && chmod 0555 /opt/cnc /opt/cnc/baseline_models && chmod 0444 /opt/cnc/baseline_models/*
+
 COPY cnc_backend ./cnc_backend
 COPY cnc_frontend ./cnc_frontend
+
+# COPY keeps the host file modes; a file saved with owner-only permissions (0600) would be unreadable by the non-root app user.
+# Make the source world-readable (and not group/world-writable) regardless of how it was saved on the build machine.
+RUN chmod -R a+rX,go-w /app/cnc_backend /app/cnc_frontend
 
 # Writable locations. Named volumes mounted here inherit this ownership, so the non-root user can write.
 RUN mkdir -p /app/cnc_backend/data /app/cnc_backend/models /data /home/app/.config/Ultralytics \
@@ -37,4 +49,8 @@ RUN mkdir -p /app/cnc_backend/data /app/cnc_backend/models /data /home/app/.conf
 USER app
 # Ultralytics writes its settings file here; keep it out of the read-only parts of the image.
 ENV YOLO_CONFIG_DIR=/home/app/.config/Ultralytics
+# Defaults point at the bundled baseline models (a .env / compose environment still overrides them).
+ENV MODEL_PATH=/opt/cnc/baseline_models/yolo11s.pt \
+    PHONE_MODEL_PATH=/opt/cnc/baseline_models/yolo12n.pt \
+    HEAD_POSE_MODEL_PATH=/opt/cnc/baseline_models/yolo11n-pose.pt
 EXPOSE 9001 8000

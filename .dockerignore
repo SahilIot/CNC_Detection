@@ -1,4 +1,6 @@
 # Keep the build context small and free of secrets, data and weights.
+# NOTE: patterns without "**/" only match at the project root. Every secret/data pattern therefore has a
+# "**/" twin so that nested files (e.g. cnc_frontend/database/cnc.sqlite3) can never enter the image.
 .git
 .github
 .venv
@@ -7,29 +9,53 @@ env
 node_modules
 __pycache__
 **/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
 *.py[cod]
-.env
-.env.*
-!.env.example
+**/*.py[cod]
 _backup_*
+CNC_Detection_Deployment
+.cnc-wintest
+scripts
 **/tests
 docs
 *.md
-!requirements.txt
-*.pt
-*.pth
-*.onnx
-*.engine
-*.mp4
-*.avi
-*.mov
-*.mkv
-*.wmv
-*.sqlite3
-*.sqlite3-*
-*.db
-*.log
+
+# environment files / credentials (everything except the template)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+**/*.pem
+**/*.key
+
+# databases (dashboard machines + camera credentials, learning registry)
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite3-*
+**/*.db
+**/*.db-*
+
+# model weights / exported engines (only the verified baseline models folder is allowed back in, see below)
+**/*.pt
+**/*.pth
+**/*.onnx
+**/*.engine
+**/*.tar
+
+# media, logs, runtime data
+**/*.mp4
+**/*.avi
+**/*.mov
+**/*.mkv
+**/*.wmv
+**/*.log
 cnc_backend/data
 cnc_backend/models
-cnc_backend/.env
-cnc_frontend/.env
+
+# The three bundled baseline models (verified copies, see baseline_models/SHA256SUMS)
+!baseline_models/*.pt
+!baseline_models/SHA256SUMS

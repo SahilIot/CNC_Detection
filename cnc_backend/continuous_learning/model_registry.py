@@ -28,6 +28,8 @@ def with_state(version):
     else:
         state = status
     version["state"] = state
+    # Version 0 is the bundled starting (baseline) model, referenced in place and never modified; v1+ were trained on this computer.
+    version["source"] = "baseline" if version.get("version") == 0 else "trained"
     version["state_label"] = STATE_LABELS.get(state if state != "active" else "production", state.title())
     return version
 
