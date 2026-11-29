@@ -157,11 +157,15 @@ database and images) and `dashboard-data` (the dashboard database with machines 
 `cnc_backend/models/` on your disk. **`docker compose down -v` deletes the volumes**; use it only if you want to erase that data.
 Back up before moving or removing a deployment.
 
-To run on another computer, install Docker there, then either clone the repository and build, or pull the image published
-to GitHub Container Registry (`ghcr.io/<owner>/<repository>`, built by `.github/workflows/docker-build.yml` on every push to
-`main`): see "GitHub Container Registry" in [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md). The target also needs your model
-weights, and must match the image's CPU architecture. The container host must be able to reach the cameras' RTSP streams.
-GPU acceleration is optional and described in DOCKER_DEPLOYMENT.md.
+To deploy to another device, install Docker there and transfer the project
+files, the required model weights, and any local `.env` configuration; then
+run the same Compose command. Alternatively, publish the built
+`cnc-detection:latest` image to a registry or transfer it with `docker save`
+and `docker load`. The target still needs the Compose file, model weights,
+and persistent data storage. Images must match the target's CPU architecture;
+Docker alone does not provide GPU acceleration, and this deployment uses CPU
+inference unless GPU support is separately configured. The container host
+must also be able to reach the configured camera/NVR RTSP streams.
 
 There may also be a separate `cnc_frontend\.venv` in a developer checkout.
 Do not mix environments: each service must be run using a Python environment
@@ -331,11 +335,7 @@ Or activate the root `.venv` first and use
 
 Open <http://127.0.0.1:8000>.
 
-On Windows, the project-root `start_backend.bat` and `start_dashboard.bat`
-launch the services separately. `start_cnc.bat` opens both services in
-separate minimized command windows; leave them running while using the
-dashboard. The dashboard listens on all server interfaces (port `8000`), so
-for LAN use restrict access with Windows Firewall as described below.
+The dashboard listens on all server interfaces (port `8000`), so for LAN use restrict access with a firewall as described below.
 
 The frontend uses `http://127.0.0.1:9000` as its backend by default. If the
 backend runs on another machine, set `CNC_BACKEND_URL` in the frontend
@@ -727,12 +727,6 @@ Uvicorn supports `--timeout-graceful-shutdown`.
   CPU/GPU resources and network capacity for the number and resolution of
   simultaneous camera streams.
 
-## Contributing and repository policies
-
-- [Contributing guidelines](CONTRIBUTING.md)
-- [Code of conduct](CODE_OF_CONDUCT.md)
-- [Security policy](SECURITY.md)
-- [License](LICENSE)
 
 Bug reports and feature requests can be submitted using the GitHub issue
 forms. Pull requests should follow the checklist in the pull request template.
