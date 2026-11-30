@@ -102,6 +102,7 @@ _backup_pre_websocket/
 
 # Windows distribution package (contains model weights and the exported image tar) - build it with scripts/build_windows_package.sh
 CNC_Detection_Deployment/
+CNC_Detection_Deployment_v*/
 
 # Temporary bind-mount folder used by scripts/build_windows_package.sh (removed automatically)
 .cnc-wintest/

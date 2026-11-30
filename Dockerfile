@@ -25,7 +25,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --upgrade pip \
     && python -m pip install --index-url "${TORCH_INDEX_URL}" torch torchvision \
-    && python -m pip install -r requirements.txt
+    && python -m pip install -r requirements.txt \
+    && python -c "import lap; print('LAP installed;', lap_file_)"
+
 
 # Starting ("baseline") models, baked into the image so no external models folder is needed. Read-only and owned by root:
 # the app user can read them but training/deployment can never overwrite them. The model registry references them in

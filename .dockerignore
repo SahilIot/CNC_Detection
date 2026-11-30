@@ -16,6 +16,7 @@ __pycache__
 **/*.py[cod]
 _backup_*
 CNC_Detection_Deployment
+CNC_Detection_Deployment_v*
 .cnc-wintest
 scripts
 **/tests
