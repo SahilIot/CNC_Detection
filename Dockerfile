@@ -1,9 +1,11 @@
 # CNC Detection - one image, two services (backend + dashboard); docker-compose.yml picks the command.
-# CPU by default. GPU build:  docker compose build --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121
+# One image for GPU and CPU: PyTorch is the CUDA 12.8 build (needed by NVIDIA Blackwell GPUs, works on older NVIDIA GPUs too).
+# With no GPU available the same image simply runs on the CPU. start.sh / start.bat choose the mode at start time.
+#   Build:  docker build -t cnc-detection:1.0.0 .
 # (single stage on purpose: nothing is compiled, so a multi-stage build would save nothing)
 FROM python:3.11-slim
 
-ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
 ARG APP_UID=1000
 ARG APP_GID=1000
 
@@ -24,10 +26,9 @@ WORKDIR /app
 # Dependencies first: this layer is cached until requirements.txt changes.
 COPY requirements.txt .
 RUN python -m pip install --upgrade pip \
-    && python -m pip install --index-url "${TORCH_INDEX_URL}" torch torchvision \
+    && python -m pip install --index-url "${TORCH_INDEX_URL}" torch==2.11.0 torchvision==0.26.0 \
     && python -m pip install -r requirements.txt \
-    && python -c "import lap; print('LAP installed;', lap_file_)"
-
+    && python -c "import torch, lap; print('torch', torch.__version__, 'cuda', torch.version.cuda, '| lap', lap.__version__)"
 
 # Starting ("baseline") models, baked into the image so no external models folder is needed. Read-only and owned by root:
 # the app user can read them but training/deployment can never overwrite them. The model registry references them in
