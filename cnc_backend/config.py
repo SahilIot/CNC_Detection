@@ -24,7 +24,6 @@ def resolve_path(value, default):
 
 model_path = resolve_path("MODEL_PATH",str(models_dir / "yolo11n.pt"))
 phone_model_path = resolve_path("PHONE_MODEL_PATH",str(models_dir / "yolo12n.pt"),)
-
 head_pose_model_path = resolve_path("HEAD_POSE_MODEL_PATH",str(models_dir / "yolo11n-pose.pt"),)
 
 def resolve_camera_source(value):
@@ -64,12 +63,7 @@ phone_confidence = float(os.getenv("PHONE_CONFIDENCE", "0.50"))
 head_pose_confidence = float(os.getenv("HEAD_POSE_CONFIDENCE", "0.35"))
 head_pose_keypoint_confidence = float(os.getenv("HEAD_POSE_KEYPOINT_CONFIDENCE", "0.25"))
 head_pose_keypoint_delta = float(os.getenv("HEAD_POSE_KEYPOINT_DELTA", "0.05"))
-detection_image_size = int(os.getenv("DETECTION_IMAGE_SIZE",
-        os.getenv("HEAD_POSE_IMAGE_SIZE",
-            os.getenv("PERSON_IMAGE_SIZE", "960"),
-        ),
-    )
-)
+detection_image_size = int(os.getenv("DETECTION_IMAGE_SIZE",os.getenv("HEAD_POSE_IMAGE_SIZE",os.getenv("PERSON_IMAGE_SIZE", "960"),),))
 person_image_size = detection_image_size
 phone_image_size = int(os.getenv("PHONE_IMAGE_SIZE", "512"))
 head_pose_image_size = detection_image_size

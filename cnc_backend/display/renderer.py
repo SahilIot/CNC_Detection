@@ -112,14 +112,9 @@ class Renderer:
                 )
 
                 label = f"ID {track_id} | {status}"
-            phone_and_head_down = (
-                person.get("head_down") and person.get("phone_detected")
-            )
+            phone_and_head_down = person.get("head_down") and person.get("phone_detected")
             if phone_and_head_down:
-                label += (
-                    f" | PHONE + HEAD DOWN "
-                    f"{person.get('head_down_elapsed', 0.0):.0f}s"
-                )
+                label += (f" | PHONE + HEAD DOWN {person.get('head_down_elapsed', 0.0):.0f}s")
             elif person.get("head_down"):
                 label += " | HEAD DOWN"
             if phone_and_head_down:

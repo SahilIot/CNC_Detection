@@ -13,7 +13,7 @@ _pose_cache = SharedModelCache()
 
 
 def shared_pose_detector(model_path, device, half, confidence, image_size, keypoint_confidence, keypoint_delta):
-    """One pose model for all cameras (it is stateless; calls are serialised by its own lock)."""
+    # One pose model for all cameras (it is stateless; calls are serialised by its own lock).
     key = (file_signature(model_path), str(device), bool(half), confidence, image_size,
            keypoint_confidence, keypoint_delta)
     return _pose_cache.get(key, lambda: PoseDetector(
@@ -21,15 +21,6 @@ def shared_pose_detector(model_path, device, half, confidence, image_size, keypo
 
 
 class CascadeDetector:
-    """Two-stage live detector.
-
-    Stage 1: the person model finds and tracks people on the full frame (one instance per camera,
-             because the tracker state lives inside it).
-    Stage 2: the pose model runs on a crop around each person (one shared instance for all cameras).
-
-    Boxes, track IDs and the person count come only from stage 1. A person whose pose cannot be found
-    is still reported (keypoints=None), so a missed pose never removes a person from the count.
-    """
 
     def __init__(self, person_model_path, pose_model_path, device, half,
                  person_confidence, person_image_size,
@@ -122,7 +113,7 @@ class CascadeDetector:
 
     @classmethod
     def _attach_pose(cls, detection, result, cx1, cy1, min_iou=0.4):
-        """Pick the pose instance in the crop that is the tracked person (best box overlap)."""
+        # Pick the pose instance in the crop that is the tracked person (best box overlap).
         if result.boxes is None or len(result.boxes) == 0 or result.keypoints is None:
             return
         px1, py1, px2, py2 = detection["box"]
@@ -148,8 +139,8 @@ class CascadeDetector:
 
     @classmethod
     def _resolve_shared_poses(cls, detections, same_pose_iou=0.7):
-        """Two people standing close can both overlap the same pose instance (when one of them got no pose).
-        A pose belongs to one person only: the better-overlapping person keeps it, the other has none."""
+        # Two people standing close can both overlap the same pose instance (when one of them got no pose).
+        # A pose belongs to one person only: the better-overlapping person keeps it, the other has none.
         owners = [d for d in detections if d.get("keypoints") is not None]
         owners.sort(key=lambda d: d["_pose_iou"], reverse=True)
         kept = []

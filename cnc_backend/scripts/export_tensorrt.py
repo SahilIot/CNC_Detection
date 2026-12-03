@@ -1,15 +1,3 @@
-"""Export the backend's YOLO models to TensorRT engines for faster GPU inference.
-
-Run once per machine (engines are tied to the GPU model, driver and TensorRT
-version), and again whenever you change a model file or an image size:
-
-    cd cnc_backend
-    ../.venv/bin/python scripts/export_tensorrt.py
-
-It reads the current model paths and image sizes from .env via config.py,
-writes <model>.engine next to each .pt file, and prints the .env lines to
-switch the backend over to the engines.
-"""
 import sys
 from pathlib import Path
 

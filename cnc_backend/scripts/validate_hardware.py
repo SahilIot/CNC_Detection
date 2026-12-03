@@ -1,15 +1,3 @@
-"""Measure live-monitoring health on the real machine with the real cameras.
-
-Run it while the cameras you want to test are RUNNING in the dashboard (start 1, then 2, 4, 6, 9 and run
-this once per step) AND keep each camera page open in a browser (frame age is only measured for a camera someone is watching). It only reads: it polls the backend's /detection/<id>/diagnostics, system CPU/RAM,
-NVIDIA GPU (nvidia-smi, if present) and the continuous-learning database. Nothing is changed.
-
-    python scripts/validate_hardware.py --minutes 5 --label 4cams --learning-db data/learning/learning.sqlite3
-
-Writes <label>.json and prints a verdict per acceptance criterion. Browser capture-to-display latency is
-measured in the browser instead: open the camera page with ?diag=1 (Shift+D), let it run, then paste
-`CNCLive.latencyReport()` into the browser console and note the result next to this report.
-"""
 import argparse
 import json
 import os
@@ -51,7 +39,7 @@ def gpu():
 
 
 def slope(xs, ys):
-    """Least-squares slope (units of y per second)."""
+    # Least-squares slope (units of y per second).
     if len(xs) < 3:
         return 0.0
     mx, my = statistics.mean(xs), statistics.mean(ys)
@@ -72,7 +60,7 @@ class DiscoveryError(Exception):
 
 
 def classify_ws_failure(backend, exc):
-    """Explain a failed /ws handshake using what the backend answers over plain HTTP."""
+    # Explain a failed /ws handshake using what the backend answers over plain HTTP.
     status = getattr(getattr(exc, "response", None), "status_code", None)
     head = f"{backend}/ws: {type(exc).__name__}: {exc}"
     try:
@@ -98,7 +86,7 @@ def classify_ws_failure(backend, exc):
 
 
 def discover_cameras_ws(backend, timeout=5):
-    """Camera ids of the workers running right now, from the backend's /ws snapshot (what the dashboard uses)."""
+    # Camera ids of the workers running right now, from the backend's /ws snapshot (what the dashboard uses).
     try:
         import asyncio
         import websockets
@@ -138,7 +126,7 @@ def discover_cameras_rest(backend, limit=99):
 
 
 def discover_cameras(backend):
-    """Returns (ids, source_description, notes)."""
+    # Returns (ids, source_description, notes).
     try:
         return discover_cameras_ws(backend), f"{backend}/ws snapshot", []
     except DiscoveryError as exc:
@@ -149,7 +137,7 @@ def discover_cameras(backend):
 
 
 def probe(backend, cid):
-    """'running' | 'stopped' (HTTP 404: backend answered, camera not running) | 'unreachable: <why>'."""
+    # running | stopped (HTTP 404: backend answered, camera not running) | 'unreachable: <why>'.
     try:
         get(f"{backend}/detection/{cid}/diagnostics")
         return "running"

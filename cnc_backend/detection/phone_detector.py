@@ -7,7 +7,7 @@ _phone_cache = SharedModelCache()
 
 
 def shared_phone_detector(model_path, device, half, confidence, image_size, class_id):
-    """One phone model for all cameras (detect_in_person already serialises predict with a lock)."""
+    # One phone model for all cameras (detect_in_person already serialises predict with a lock).
     key = (file_signature(model_path), str(device), bool(half), confidence, image_size, class_id)
     return _phone_cache.get(key, lambda: PhoneDetector(model_path, device, half, confidence, image_size, class_id))
 
@@ -26,14 +26,8 @@ class PhoneDetector:
         self.lock = threading.Lock()
         label = self.model.names.get(self.class_id)
         if label is None:
-            raise ValueError(
-                f"PHONE_CLASS_ID={self.class_id} is not present in "
-                f"{model_path}; available classes: {self.model.names}"
-            )
-        print(
-            f"Phone detector: {model_path} | "
-            f"class {self.class_id} = {label} | confidence >= {self.confidence}"
-        )
+            raise ValueError(f"PHONE_CLASS_ID={self.class_id} is not present in {model_path}; available classes: {self.model.names}")
+        print(f"Phone detector: {model_path} | class {self.class_id} = {label} | confidence >= {self.confidence}")
 
     def detect_in_person(self, frame, x1, y1, x2, y2, padding=40):
         h, w = frame.shape[:2]

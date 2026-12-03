@@ -56,9 +56,7 @@ class ZoneManager:
             raise ValueError("Number of zones must be between 1 and 20")
         for index, zone in enumerate(zones, start=1):
             if not isinstance(zone, list) or len(zone) < 3:
-                raise ValueError(
-                    f"Zone {index} must contain at least three points"
-                )
+                raise ValueError(f"Zone {index} must contain at least three points")
             for point in zone:
                 if (
                     not isinstance(point, (list, tuple))
@@ -72,10 +70,7 @@ class ZoneManager:
                         for value in point
                     )
                 ):
-                    raise ValueError(
-                        f"Zone {index} coordinates must be normalized "
-                        "finite values between 0 and 1"
-                    )
+                    raise ValueError(f"Zone {index} coordinates must be normalized finite values between 0 and 1")
             polygon = np.asarray(zone, dtype=np.float32).reshape(-1, 1, 2)
             if abs(cv2.contourArea(polygon)) <= 1e-8:
                 raise ValueError(f"Zone {index} must have a non-zero area")
@@ -99,19 +94,12 @@ class ZoneManager:
 
     @staticmethod
     def person_zone(zones, x1, y1, x2, y2, margin_px=0):
-        # The bottom-center point approximates where the person's feet touch
-        # the floor. A person's upper body can overlap a zone while they are
-        # standing outside it, so bounding-box overlap is not occupancy.
-        # Pick the closest polygon when zones overlap or the footpoint is
-        # slightly outside a boundary due to box/keypoint jitter.
         footpoint = ((x1 + x2) / 2, y2)
         closest_zone = None
         closest_distance = -float("inf")
         for index, zone in enumerate(zones or []):
             polygon = np.asarray(zone, dtype=np.int32).reshape(-1, 1, 2)
-            distance = cv2.pointPolygonTest(
-                polygon, footpoint, measureDist=True
-            )
+            distance = cv2.pointPolygonTest(polygon, footpoint, measureDist=True)
             if distance > closest_distance:
                 closest_distance = distance
                 closest_zone = index

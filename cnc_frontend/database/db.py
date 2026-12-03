@@ -4,9 +4,7 @@ import os
 from pathlib import Path
 from contextlib import contextmanager
 
-DB_PATH = Path(
-    os.getenv("CNC_DATABASE_PATH", str(Path(__file__).resolve().parent / "cnc.sqlite3"))
-).expanduser()
+DB_PATH = Path(os.getenv("CNC_DATABASE_PATH", str(Path(__file__).resolve().parent / "cnc.sqlite3"))).expanduser()
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 @contextmanager
@@ -147,8 +145,7 @@ def save_camera_credentials(host, username, password):
 
 def add_event(machine_id, event_type, details):
     with connection() as conn:
-        conn.execute(
-            "INSERT INTO events (machine_id, event_type, details) VALUES (?, ?, ?)",
+        conn.execute("INSERT INTO events (machine_id, event_type, details) VALUES (?, ?, ?)",
             (machine_id, event_type, details),
         )
 

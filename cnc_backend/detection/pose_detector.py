@@ -12,9 +12,7 @@ class PoseDetector:
             raise FileNotFoundError(f"YOLO pose model weights not found: {model_path}")
         self.model = YOLO(model_path)
         if self.model.task != "pose":
-            raise ValueError(f"Head posture detection requires a YOLO pose model; "
-                f"{model_path} is task={self.model.task!r}"
-            )
+            raise ValueError(f"Head posture detection requires a YOLO pose model; {model_path} is task={self.model.task!r}")
         self.device = device
         self.half = half
         self.confidence = confidence
@@ -45,8 +43,8 @@ class PoseDetector:
                            half=self.half, verbose=False)
 
     def detect(self, frame, tracker_config, augment=False):
-        """Single-stage mode (DETECTION_PIPELINE=pose): one pose model finds, tracks and poses people.
-        Returns the same list of dicts as CascadeDetector.detect()."""
+        # Single-stage mode (DETECTION_PIPELINE=pose): one pose model finds, tracks and poses people.
+        # Returns the same list of dicts as CascadeDetector.detect().
         results = self.track(frame, tracker_config, augment)
         if not results or len(results) == 0:
             return []

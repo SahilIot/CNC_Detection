@@ -1,15 +1,4 @@
-"""AI Model Management page and proxy to the backend's /learning API.
 
-Browser -> /ai-models/api/<path> -> backend /learning/<path>
-
-There is no login (like the rest of the dashboard). The name the
-administrator types in the page is forwarded as X-Admin-User so approvals,
-rejections and deployments are attributed in the audit log.
-
-State-changing calls must carry ``X-Requested-With: fetch``. Browsers do not
-let other websites set that header on cross-site requests, so a malicious
-page cannot make a visitor's browser approve or deploy a model.
-"""
 import os
 from pathlib import Path
 from urllib.error import HTTPError

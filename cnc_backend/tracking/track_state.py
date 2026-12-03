@@ -19,17 +19,11 @@ def calculate_iou(box_a, box_b): # Measure overlap between two bounding box
 
 def boxes_are_duplicate(a, b, iou_threshold, center_ratio): # Checks whether two detected people are likely duplicates
     box_a = (a["x1"],a["y1"],a["x2"],a["y2"],)
-
     box_b = (b["x1"],b["y1"],b["x2"],b["y2"],)
-
     iou = calculate_iou(box_a, box_b)
 
     if iou >= iou_threshold:
         return True
-
-    # A detector can return one tight box and one looser box for the same
-    # person. IoU alone misses this because the larger box increases the
-    # union area, so also detect strong containment.
     ax1, ay1, ax2, ay2 = box_a
     bx1, by1, bx2, by2 = box_b
     intersection = (
@@ -81,10 +75,8 @@ def find_previous_track(track_states,person,current_time,active_ids,max_seconds,
     best_score = -1.0
 
     new_box = (person["x1"],person["y1"],person["x2"],person["y2"])
-
     ncx = (person["x1"] + person["x2"]) / 2
     ncy = (person["y1"] + person["y2"]) / 2
-
     nd = np.hypot(max(1, person["x2"] - person["x1"]),max(1, person["y2"] - person["y1"]))
 
     for old_id, state in track_states.items():
@@ -179,11 +171,8 @@ def match_locked_person(locked_box,detections,used_ids=None,center_ratio=1.0,iou
         if size_ratio < 0.35 or size_ratio > 2.8:
             continue
 
-        distance_score = max(0.0,
-            1.0 - (distance/ max(max_distance, 1)))
-
-        size_score = max(0.0,
-            1.0 - abs(np.log(max(size_ratio, 0.01))))
+        distance_score = max(0.0,1.0 - (distance/ max(max_distance, 1)))
+        size_score = max(0.0,1.0 - abs(np.log(max(size_ratio, 0.01))))
 
         score = (iou * 0.55+ distance_score * 0.30+ size_score * 0.15)
         if score > best_score:

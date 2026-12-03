@@ -1,14 +1,11 @@
 from datetime import datetime
-
 from tracking.track_state import (deduplicate_persons,find_previous_track,match_locked_person,)
 
 class SafetyRules:
     def __init__(self,camera_id,zones_count,event_manager,config,):
         self.camera_id = camera_id
         self.event_manager = event_manager
-
         self.multiple_limit = config.multiple_person_limit_seconds
-
         self.multiple_limit_seconds = config.multiple_person_limit_seconds
         configured_limits = getattr(config, "allowed_people_per_zone", 1)
         default_limit = max(0, int(getattr(config, "default_allowed_people", 1)))
@@ -26,18 +23,12 @@ class SafetyRules:
             ]
 
         self.cooldown_seconds = config.multiple_person_cooldown_seconds
-
         self.absence_limit = config.absence_limit_seconds
         self.head_down_limit = getattr(config, "head_down_violation_seconds", 300.0)
-
         self.track_grace = config.track_grace_seconds
-
         self.inside_grace = config.inside_grace_seconds
-
         self.switch_max = config.track_id_switch_max_seconds
-
         self.switch_center = config.track_id_switch_center_ratio
-
         self.switch_iou = config.track_id_switch_iou_threshold
         self.duplicate_iou = config.duplicate_iou_threshold
         self.duplicate_center = config.duplicate_center_ratio
@@ -108,9 +99,7 @@ class SafetyRules:
             if z >= len(self.allowed_people_per_zone):
                 self.allowed_people_per_zone.append(1)
 
-        persons, suppressed = deduplicate_persons(persons,
-            self.duplicate_iou,self.duplicate_center,
-        )
+        persons, suppressed = deduplicate_persons(persons,self.duplicate_iou,self.duplicate_center,)
         for track_id in suppressed:
             self.track_states.pop(track_id,None,)
         active_ids = {p["id"]
@@ -129,9 +118,7 @@ class SafetyRules:
                     self.switch_iou,
                 )
                 if old_id is not None:
-                    self.track_states[track_id] = (self.track_states
-                        .pop(old_id).copy()
-                    )
+                    self.track_states[track_id] = (self.track_states.pop(old_id).copy())
                     print(f"[{self.camera_id}] Track ID changed {old_id} -> {track_id}")
                 else:
                     self.track_states[track_id] = {
@@ -248,9 +235,7 @@ class SafetyRules:
                     lock["last_seen"] = current_time
                     used_ids.add(new_track_id)
                     if matched["zone"] == z:
-                        self._record_absence_if_confirmed(
-                            lock, z, current_time, events
-                        )
+                        self._record_absence_if_confirmed(lock, z, current_time, events)
                         # Person is PRESENT.
                         lock["inside"] = True
                         # Cancel any previous away timer.
@@ -287,9 +272,7 @@ class SafetyRules:
                             # configured absence period is not counted twice.
                             lock["away_start"] = lock["missing_start"]
                             lock["away_started_at"] = lock.get(
-                                "missing_started_at",
-                                datetime.now().astimezone(),
-                            )
+                                "missing_started_at",datetime.now().astimezone(),)
                             lock["away_logged"] = False
                         elif current_time - lock["missing_start"] < self.inside_grace:
                             inside[z].add(lock["track_id"])
@@ -425,9 +408,7 @@ class SafetyRules:
                         f"Zone {z + 1}: {interval}; occupancy remained over "
                         f"the limit of {allowed}"
                     )
-                    timestamp = self.event_manager.log(
-                        self.camera_id, current_time, event_type, text, details
-                    )
+                    timestamp = self.event_manager.log(self.camera_id, current_time, event_type, text, details)
                     events.append({
                         "timestamp": timestamp,
                         "event_type": event_type,

@@ -96,7 +96,7 @@ def run_screenshot_cleanup():
 
 @app.on_event("startup")
 def start_learning():
-    """Start continuous learning. A failure here never stops live monitoring."""
+    # Start continuous learning. A failure here never stops live monitoring.
     from continuous_learning.services import build_services
     try:
         built = build_services(config)
@@ -121,7 +121,7 @@ def start_screenshot_cleanup():
 
 @app.on_event("startup")
 async def start_realtime():
-    """Bind the hub to the running event loop and start watching for status changes."""
+    # Bind the hub to the running event loop and start watching for status changes.
     hub.bind_loop(asyncio.get_running_loop())
     asyncio.get_running_loop().create_task(loop_lag_probe())
     status_monitor.start()
@@ -129,8 +129,8 @@ async def start_realtime():
 
 
 async def loop_lag_probe(interval=0.25):
-    """How late the event loop wakes a 250 ms timer. Anything above ~100 ms means the loop is being
-    held up (by blocking work or CPU starvation) and WebSocket pings/heartbeats are late too."""
+    # How late the event loop wakes a 250 ms timer. Anything above ~100 ms means the loop is being
+    # held up (by blocking work or CPU starvation) and WebSocket pings/heartbeats are late too.
     last_warn = 0.0
     window_max = 0.0
     window_started = time.monotonic()
@@ -189,7 +189,7 @@ def live_model_path(task, configured_path):
 
 
 def build_live_detector(device, half):
-    """The live people detector: person model -> pose model (cascade), or the pose model alone."""
+    # The live people detector: person model -> pose model (cascade), or the pose model alone.
     pose_path = live_model_path("pose", config.head_pose_model_path)
     if config.detection_pipeline == "pose":
         return PoseDetector(pose_path, device, half, config.head_pose_confidence,
@@ -336,9 +336,7 @@ def start_detection(request: StartRequest):
             raise HTTPException(422, str(exc)) from exc
 
     with workers_lock:
-        camera_lock = camera_start_locks.setdefault(
-            request.camera_id, threading.Lock()
-        )
+        camera_lock = camera_start_locks.setdefault(request.camera_id, threading.Lock())
 
     with camera_lock:
         with workers_lock:
@@ -354,10 +352,7 @@ def start_detection(request: StartRequest):
         if existing and existing.is_alive():
             existing.join(timeout=5)
             if existing.is_alive():
-                raise HTTPException(
-                    503,
-                    f"Previous worker for {request.camera_id} has not stopped yet",
-                )
+                raise HTTPException(503,f"Previous worker for {request.camera_id} has not stopped yet",)
 
         try:
             worker = make_worker(request)
@@ -394,9 +389,7 @@ def detection_preview(request: StartRequest):
 @app.post("/detection/{camera_id}/stop")
 def stop_detection(camera_id: str):
     with workers_lock:
-        camera_lock = camera_start_locks.setdefault(
-            camera_id, threading.Lock()
-        )
+        camera_lock = camera_start_locks.setdefault(camera_id, threading.Lock())
 
     with camera_lock:
         with workers_lock:
@@ -454,10 +447,7 @@ def detection_zones(camera_id: str):
         return {"saved": bool(saved_zones),"count":len(saved_zones),"zones":saved_zones,}
 
     except (json.JSONDecodeError,ValueError) as exc:
-        raise HTTPException( 
-            status_code=500,
-            detail=f"Could not read saved zones:{exc}",
-        ) 
+        raise HTTPException( status_code=500,detail=f"Could not read saved zones:{exc}",) 
 
 @app.post("/detection/{camera_id}/zones")
 def save_detection_zones(camera_id: str, request: ZoneSaveRequest):
@@ -503,10 +493,6 @@ async def detection_stream(camera_id: str, request: Request):
                     await asyncio.sleep(0.01)
                     continue
                 jpeg, last_seq, meta = item
-                # Content-Length lets the browser paint the frame as soon as its bytes arrive instead
-                # of waiting for the next boundary.
-                # X-Captured-Ms: camera capture time (UTC epoch ms) so the browser can measure
-                # capture-to-display latency; X-Frame-No identifies the frame.
                 yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                        + str(len(jpeg)).encode()
                        + b"\r\nX-Captured-Ms: " + str(int(meta["captured_utc"] * 1000)).encode()
@@ -523,7 +509,6 @@ async def detection_stream(camera_id: str, request: Request):
         media_type="multipart/x-mixed-replace; boundary=frame",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate", "X-Accel-Buffering": "no"},
     )
-
 
 # Continuous learning endpoints (/learning/*); defined last so reload_live_models exists.
 app.include_router(create_learning_router(learning, reload_live_models))

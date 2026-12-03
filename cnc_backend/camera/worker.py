@@ -1,6 +1,7 @@
 import os
 import threading # Allows each camers worker to run independently
-import time # Measures processing FPS and add small waits
+import time
+from typing import Annotated # Measures processing FPS and add small waits
 import cv2 # draws bounding boxes and event annotations
 
 from zones.zone_manager import ZoneManager
@@ -13,7 +14,6 @@ LIVE_JPEG_QUALITY = int(os.getenv("LIVE_JPEG_QUALITY", "80"))
 
 class _FairGate:
     """FIFO limit on how many cameras run inference at once (INFERENCE_CONCURRENCY, 0 = unlimited).
-
     Optional: with many cameras on one GPU/CPU, unlimited parallel inference oversubscribes the
     device and starves capture and web threads; a small limit keeps every camera at its newest frame."""
 
@@ -114,10 +114,7 @@ class CameraWorker(threading.Thread):
         expected_zones = getattr(self.config, "zone_count", None)
         if self.zones is not None and expected_zones is not None and len(self.zones) != expected_zones:
             self.reader.stop()
-            raise RuntimeError(
-                f"Saved zone count ({len(self.zones)}) does not match "
-                f"configured zone count ({expected_zones})"
-            )
+            raise RuntimeError(f"Saved zone count ({len(self.zones)}) does not match configured zone count ({expected_zones})")
         self.reader.start()
         frame = None
         for _ in range(300):
@@ -138,8 +135,8 @@ class CameraWorker(threading.Thread):
         return True
 
     def get_display(self, frame=None, video_time=None):
-        """Annotated frame for the live view. By default the last PROCESSED frame; pass a newer frame
-        (and its video time) to show the newest camera image with the latest detections drawn on it."""
+        # Annotated frame for the live view. By default the last PROCESSED frame; pass a newer frame
+       # (and its video time) to show the newest camera image with the latest detections drawn on it.
         with self.state_lock:
             if frame is None:
                 if self.latest_raw is None:
@@ -399,7 +396,6 @@ class CameraWorker(threading.Thread):
 
     def get_jpeg(self, after_seq=-1):
         """Live-view JPEG of the NEWEST camera frame with the latest detections drawn on it.
-
         Returns (jpeg_bytes, frame_number, meta), or None when there is no frame newer than `after_seq`.
         Live view is decoupled from inference: a slow detector delays the boxes by at most one inference
         time, never the picture. Encoded at most once per frame however many browsers watch, and never
@@ -427,8 +423,8 @@ class CameraWorker(threading.Thread):
             return self._jpeg[1], number, self._jpeg[2]
 
     def diagnostics(self):
-        """Per-stage video timings (milliseconds, smoothed). frame_age is measured with the monotonic
-        clock on this machine, so it is immune to wall-clock differences between machines."""
+        # Per-stage video timings (milliseconds, smoothed). frame_age is measured with the monotonic
+        # clock on this machine, so it is immune to wall-clock differences between machines.
         now = time.monotonic()
         reader = self.reader.diagnostics() if self.reader is not None else {}
         shown = self._jpeg[2]["captured"] if self._jpeg else 0.0

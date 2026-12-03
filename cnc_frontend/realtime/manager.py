@@ -24,7 +24,7 @@ LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 
 
 def _split_host(netloc):
-    """'localhost:8000' -> ('localhost', '8000'); '[::1]:8000' -> ('[::1]', '8000')."""
+    #'localhost:8000' -> ('localhost', '8000'); '[::1]:8000' -> ('[::1]', '8000').
     netloc = netloc.lower().strip()
     if netloc.startswith("["):
         host, _, rest = netloc.partition("]")
@@ -34,7 +34,7 @@ def _split_host(netloc):
 
 
 def extra_allowed_origins():
-    """Hosts a deployment trusts in addition to 'same host' (CNC_WS_ALLOWED_ORIGINS=a.example.com,http://b:8000)."""
+    # Hosts a deployment trusts in addition to 'same host' (CNC_WS_ALLOWED_ORIGINS=a.example.com,http://b:8000).
     raw = os.environ.get("CNC_WS_ALLOWED_ORIGINS", "")
     allowed = set()
     for item in raw.split(","):
@@ -45,12 +45,6 @@ def extra_allowed_origins():
 
 
 def origin_decision(origin, host):
-    """Return (allowed, reason). Cross-site pages are refused; same-site pages are not.
-
-    Allowed: no Origin header (non-browser client), Origin host == Host header,
-    loopback names (localhost / 127.0.0.1 / ::1) on the same port, or a host listed in
-    CNC_WS_ALLOWED_ORIGINS (needed behind a proxy that rewrites the Host header).
-    """
     if not origin:
         return True, "no Origin header"
     origin_netloc = urlsplit(origin).netloc.lower()

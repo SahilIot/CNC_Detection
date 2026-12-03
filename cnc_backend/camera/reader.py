@@ -116,7 +116,7 @@ class CameraReader(threading.Thread):
         return max(0.0, (now - origin) - position)
 
     def _grab_and_store(self):
-        """One decode step. Returns False when no frame was obtained."""
+        # One decode step. Returns False when no frame was obtained.
         started = time.perf_counter()
         split = hasattr(self.cap, "grab") and hasattr(self.cap, "retrieve")  # every OpenCV capture has both
         if self.is_file or not split or self._want_frame.is_set():
@@ -163,7 +163,7 @@ class CameraReader(threading.Thread):
             self.latest_captured_utc = time.time()
 
     def _check_lag(self):
-        """Re-open the stream when it has fallen too far behind the camera. Returns True if it did."""
+        # Re-open the stream when it has fallen too far behind the camera. Returns True if it did.
         if self.is_file or MAX_STREAM_LAG_SECONDS <= 0:
             return False
         now = time.monotonic()
@@ -228,8 +228,8 @@ class CameraReader(threading.Thread):
         self.cap.release()
 
     def get_latest(self, copy=True): # Updating the latest frame  called by worker.py
-        """(frame, frame_number, video_time). Asking for a frame also tells a live reader to convert
-        the next decoded frame, so a consumer always sees the newest one."""
+        # (frame, frame_number, video_time). Asking for a frame also tells a live reader to convert
+        # the next decoded frame, so a consumer always sees the newest one.
         self._want_frame.set()
         with self.lock:
             if self.latest_frame is None:
@@ -238,8 +238,8 @@ class CameraReader(threading.Thread):
             return frame, self.latest_frame_number, self.latest_video_time
 
     def get_frame(self, copy=False):
-        """Like get_latest() plus capture times: (frame, number, video_time, captured_monotonic, captured_utc).
-        With copy=False the frame is shared: it is never modified after being stored, do not modify it."""
+        # Like get_latest() plus capture times: (frame, number, video_time, captured_monotonic, captured_utc).
+        # With copy=False the frame is shared: it is never modified after being stored, do not modify it.
         self._want_frame.set()
         with self.lock:
             if self.latest_frame is None:
