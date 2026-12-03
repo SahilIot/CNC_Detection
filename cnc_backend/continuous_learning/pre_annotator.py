@@ -58,10 +58,17 @@ class PreAnnotator:
         self._lock = threading.Lock()
 
     def _model(self, task):
-        if task not in self._models:
+        path = self.model_paths.get(task)
+        if path is None and task == "person":
+            # No separate person model configured: the pose model also detects people (the pre-cascade behaviour).
+            path = self.model_paths.get("pose")
+        if path is None:
+            raise KeyError(f"No model path configured for task {task!r}")
+        key = str(path)  # cache by file, so one weights file serving two tasks is loaded once
+        if key not in self._models:
             from ultralytics import YOLO
-            self._models[task] = YOLO(str(self.model_paths[task]))
-        return self._models[task]
+            self._models[key] = YOLO(key)
+        return self._models[key]
 
     def reload(self, model_paths):
         with self._lock:

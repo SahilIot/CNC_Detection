@@ -4,10 +4,6 @@ from pathlib import Path # checks whether a source is a local file
 import cv2 # opens cameras/videos and reads frames
 # only responsible for getting frames from the camera reading video/RTSP stream
 import os
-# TCP transport avoids smeared/grey frames from UDP packet loss; the timeouts
-# (microseconds) make a dead stream fail fast so the reader can reconnect.
-# nobuffer / low_delay stop FFmpeg from holding frames back to smooth playback, and max_delay
-# bounds how long it may wait for reordering. Override everything with CAMERA_FFMPEG_OPTIONS.
 os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = os.getenv(
     "CAMERA_FFMPEG_OPTIONS",
     "rtsp_transport;tcp|stimeout;5000000|timeout;5000000|fflags;nobuffer|flags;low_delay|max_delay;500000")
@@ -23,9 +19,6 @@ def _env_float(key, default):
 MAX_FAILED_READS = 10      # consecutive failed reads before reconnecting
 RECONNECT_MIN_DELAY = 1.0  # seconds
 RECONNECT_MAX_DELAY = 30.0 # seconds
-# A live stream that falls this far behind the camera clock is re-opened (0 disables). Over TCP
-# nothing is ever dropped for us, so a reader that decodes slower than the camera produces falls
-# further behind every second until it is re-synchronised with the live edge.
 MAX_STREAM_LAG_SECONDS = _env_float("CAMERA_MAX_LAG_SECONDS", 3.0)
 LAG_CHECK_SECONDS = 1.0
 LAG_RESYNC_COOLDOWN = 15.0 # seconds between lag-triggered re-opens
@@ -57,8 +50,6 @@ class CameraReader(threading.Thread):
         self.stop_event = threading.Event()
         self.lock = threading.Lock()  # Lock protects shared variables while they are being updated or read.
         self.current_frame_number = 0
-        # Live streams: frames are decoded continuously (grab) but only converted to BGR (retrieve)
-        # when a consumer asked for one, so a busy detector does not pay for frames it never reads.
         self._want_frame = threading.Event()
         self._want_frame.set()
         # diagnostics
@@ -93,6 +84,7 @@ class CameraReader(threading.Thread):
                     self.cap = cap
                     self.connected = True
                     self._stream_origin = None  # re-anchor lag measurement on the new session
+                    self._count_anchor = None
                     print(f"[camera->backend {self.camera_id}] reconnected after {attempt} attempt(s)")
                     return True
             cap.release()
@@ -108,12 +100,25 @@ class CameraReader(threading.Thread):
         except Exception:
             return None
         if position <= 0:
-            return None
+            return self._measure_lag_by_count(now)
         origin = getattr(self, "_stream_origin", None)
         if origin is None:
             self._stream_origin = now - position  # first frame of a session is taken as live
             return 0.0
         return max(0.0, (now - origin) - position)
+
+    def _measure_lag_by_count(self, now):
+
+        if not (1.0 <= self.fps <= 120.0):
+            return None
+        anchor = getattr(self, "_count_anchor", None)
+        if anchor is None:
+            self._count_anchor = (now, self.current_frame_number)
+            return 0.0
+        t0, n0 = anchor
+        if now - t0 < 10.0:
+            return 0.0
+        return max(0.0, (now - t0) - (self.current_frame_number - n0) / self.fps)
 
     def _grab_and_store(self):
         # One decode step. Returns False when no frame was obtained.
@@ -191,13 +196,12 @@ class CameraReader(threading.Thread):
         self._last_resync = 0.0
         self._lag_strikes = 0
         self._stream_origin = None
+        self._count_anchor = None
         while not self.stop_event.is_set():
             if not self._grab_and_store():
                 if self.is_file:
                     self.finished = True
                     break
-                # Live RTSP stream: tolerate a few bad reads, then reconnect
-                # instead of stopping the camera for good.
                 failed_reads += 1
                 if failed_reads < MAX_FAILED_READS:
                     time.sleep(0.05)

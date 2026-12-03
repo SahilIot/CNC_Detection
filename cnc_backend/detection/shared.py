@@ -1,11 +1,3 @@
-"""Share one loaded model between all cameras instead of loading a copy per camera.
-
-With 11-20 cameras a per-camera copy of every model multiplies GPU memory. Stateless models (pose, phone)
-are loaded once and shared; the person model keeps one copy per camera because its tracker lives inside it.
-A cached model is dropped automatically once no camera uses it (weak references), and the key contains the
-file's modification time and size, so a model swapped in at the same path by a deployment is reloaded, never
-served stale.
-"""
 import threading
 import weakref
 from pathlib import Path
