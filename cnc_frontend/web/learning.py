@@ -6,6 +6,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
@@ -41,9 +42,11 @@ async def proxy(path: str, request: Request):
         headers["X-Admin-User"] = actor[:80]
     upstream = UrlRequest(url, data=body, method=request.method, headers=headers)
     try:
-        response = urlopen(upstream, timeout=120)
+        # urlopen blocks for up to the timeout; keep it off the event loop.
+        response = await run_in_threadpool(urlopen, upstream, timeout=120)
     except HTTPError as exc:
-        return Response(exc.read(), status_code=exc.code,
+        error_body = await run_in_threadpool(exc.read)
+        return Response(error_body, status_code=exc.code,
                         media_type=exc.headers.get("content-type", "application/json"))
     except OSError as exc:  # URLError, timeouts, connection resets
         raise HTTPException(502, f"CNC backend unavailable: {exc}") from exc
@@ -61,4 +64,4 @@ async def proxy(path: str, request: Request):
                 response.close()
         return StreamingResponse(stream(), media_type=content_type, headers=extra)
     with response:
-        return Response(response.read(), status_code=response.status, media_type=content_type)
+        return Response(await run_in_threadpool(response.read), status_code=response.status, media_type=content_type)

@@ -12,19 +12,16 @@ ENV/
 .env.*
 !.env.example
 
-
 *.pt
 *.pth
 *.onnx
 *.engine
-
 
 *.mp4
 *.avi
 *.mov
 *.mkv
 *.wmv
-
 
 data/outputs/*
 !data/outputs/.gitkeep
@@ -43,28 +40,23 @@ cnc_frontend/data/outputs/*
 cnc_frontend/data/screenshots/*
 cnc_frontend/data/events/*
 
-
 data/images/
 data/labels/
 runs/
 datasets/
 
-
 *.log
 logs/
 
-
 *.sqlite3
 *.db
-
 
 .idea/
 .vscode/
 
 .DS_Store
 Thumbs.db
-# Continuous learning: collected workplace images, datasets, training runs
-# and the learning database. Never commit these (privacy + size).
+
 cnc_backend/data/learning/
 cnc_backend/models/production/
 cnc_backend/models/candidates/
@@ -97,12 +89,5 @@ dist/
 node_modules/
 package-lock.json
 
-# Pre-change backups made during the WebSocket migration (delete once reviewed)
-_backup_pre_websocket/
-
 # Windows distribution package (contains model weights and the exported image tar) - build it with scripts/build_windows_package.sh
-CNC_Detection_Deployment/
 CNC_Detection_Deployment_v*/
-
-# Temporary bind-mount folder used by scripts/build_windows_package.sh (removed automatically)
-.cnc-wintest/

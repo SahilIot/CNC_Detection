@@ -139,9 +139,12 @@ modified. Until a trained model is deployed, live monitoring keeps using the
 | `cnc_frontend/templates/dashboard.html` | "AI Models" link in the header. |
 | `cnc_frontend/database/cnc.sqlite3` | **Not used.** Learning data has its own SQLite database owned by the backend (under Docker the two services do not share a filesystem). |
 
-The person detection model (`MODEL_PATH`) is **not used by live monitoring**:
-people and tracking come from the pose model. It can still be trained,
-validated and versioned, but deploying it does not change live behaviour.
+The person detection model (`MODEL_PATH`) is **stage 1 of the live cascade**
+(`DETECTION_PIPELINE=cascade`, the default): it detects and tracks people, then the
+pose model runs on each person crop. It is trained, validated and versioned
+independently of the pose model, and deploying a new person or pose version rebuilds
+the cascade for running cameras (tracker IDs restart). With `DETECTION_PIPELINE=pose`
+the person model is not used live.
 
 ### New backend package `cnc_backend/continuous_learning/`
 
@@ -307,7 +310,7 @@ cnc_backend/models/
   lighting group; smaller groups are not checked separately.
 * **Phone suggestions** from live monitoring only cover head-down people in
   zones (see section 5).
-* **The person model** is versioned and trainable but not used by live monitoring.
+* **The person model** is stage 1 of the live cascade; a hot reload restarts tracker IDs on running cameras.
 * **No authentication** by design (requested). Anyone who can open the
   dashboard can approve and deploy. Keep the dashboard on a trusted network.
   State-changing requests require an `X-Requested-With` header so other

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 import config
 from camera.worker import CameraWorker
-from detection.phone_detector import PhoneDetector, shared_phone_detector
+from detection.phone_detector import shared_phone_detector
 from detection.pose_detector import PoseDetector
 from detection.cascade_detector import CascadeDetector
 from events.event_manager import EventManager
@@ -192,11 +192,14 @@ def build_live_detector(device, half):
     # The live people detector: person model -> pose model (cascade), or the pose model alone.
     pose_path = live_model_path("pose", config.head_pose_model_path)
     if config.detection_pipeline == "pose":
+        logger.info("Live detector: single-stage pose model (%s)", pose_path)
         return PoseDetector(pose_path, device, half, config.head_pose_confidence,
                             config.head_pose_image_size, config.head_pose_keypoint_confidence,
                             config.head_pose_keypoint_delta)
+    person_path = live_model_path("person", config.person_model_path)
+    logger.info("Live detector: cascade person=%s -> pose=%s", person_path, pose_path)
     return CascadeDetector(
-        live_model_path("person", config.person_model_path), pose_path, device, half,
+        person_path, pose_path, device, half,
         config.person_confidence, config.person_image_size,
         config.pose_crop_confidence, config.pose_crop_image_size,
         config.head_pose_keypoint_confidence, config.head_pose_keypoint_delta,
@@ -404,6 +407,8 @@ def stop_detection(camera_id: str):
 @app.delete("/detection/{camera_id}")
 def delete_detection(camera_id: str):
     stop_detection(camera_id)
+    with workers_lock:
+        workers.pop(camera_id, None)  # drop the stopped worker so its detectors can be freed
     camera_dir = events.base / camera_id
     if camera_dir.exists():
         shutil.rmtree(camera_dir)

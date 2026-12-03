@@ -60,10 +60,6 @@ def origin_decision(origin, host):
     return False, "Origin %r does not match Host %r" % (origin_netloc, host)
 
 
-def origin_allowed(websocket: WebSocket):
-    return origin_decision(websocket.headers.get("origin"), websocket.headers.get("host"))[0]
-
-
 class _Client:
     __slots__ = ("websocket", "queue", "dropped", "id")
 

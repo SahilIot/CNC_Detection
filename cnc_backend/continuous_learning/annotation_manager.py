@@ -1,5 +1,4 @@
 # AI collect images => suggest what it detects -> a human reviews the results -> approved annotations become training data.
-import json
 from pathlib import Path
 
 from .collector import insert_annotation
@@ -223,7 +222,3 @@ class AnnotationManager:
     def camera_settings(self):
         with self.db.connect() as conn:
             return [row_dict(r) for r in conn.execute("SELECT * FROM camera_settings ORDER BY camera_id")]
-
-
-def annotation_json(annotations):
-    return json.dumps(annotations)

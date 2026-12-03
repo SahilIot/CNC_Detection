@@ -125,7 +125,7 @@ Set-Location C:\Users\Sahil\Downloads\CNC_Detection
 ## Run with Docker
 
 Docker runs the dashboard and the detection backend as two containers built from one image. Nothing else needs to be
-installed. Full guide (GPU, USB cameras, GitHub Container Registry, troubleshooting): [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md).
+installed. Full guide (GPU, USB cameras, GitHub Container Registry, troubleshooting): [DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md).
 
 1. **Install Docker** (Docker Desktop on Windows/macOS, Docker Engine + Compose plugin on Linux).
 2. **Add the YOLO weights.** They are not in the image or the repository. Put them in `cnc_backend/models/`
@@ -203,10 +203,14 @@ Common environment variables read by `cnc_backend\config.py`:
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `MODEL_PATH` | Person-detection YOLO weights | `cnc_backend\models\yolo11n.pt` |
+| `MODEL_PATH` | Person-detection YOLO weights (stage 1 of the cascade) | `cnc_backend\models\yolo11n.pt` |
 | `PHONE_MODEL_PATH` | Phone-detection YOLO weights | `cnc_backend\models\yolo12n.pt` |
 | `HEAD_POSE_MODEL_PATH` | Head-pose YOLO pose weights | `cnc_backend\models\yolo11n-pose.pt` |
-| `PERSON_CONFIDENCE` | Minimum person detection confidence | `0.40` |
+| `DETECTION_PIPELINE` | `cascade` (person model, then pose on each person crop) or `pose` (single-stage fallback) | `cascade` |
+| `PERSON_CONFIDENCE` | Minimum person detection confidence | `0.35` |
+| `POSE_CROP_CONFIDENCE` | Minimum pose confidence on a person crop | `0.25` |
+| `POSE_CROP_IMAGE_SIZE` | Pose model input size for crops | `320` |
+| `POSE_CROP_PADDING` | Padding added around each person box before pose | `0.15` |
 | `PHONE_CONFIDENCE` | Minimum phone detection confidence | `0.50` |
 | `HEAD_POSE_CONFIDENCE` | Minimum pose detection confidence | `0.35` |
 | `HEAD_POSE_KEYPOINT_CONFIDENCE` | Minimum confidence for head and torso keypoints | `0.25` |
@@ -236,10 +240,9 @@ MODEL_PATH=models/yolo11n.pt
 PHONE_MODEL_PATH=models/yolo12n.pt
 HEAD_POSE_MODEL_PATH=models/yolo11n-pose.pt
 CAMERA_01=rtsp://<user>:<password>@<nvr-address>:554/<vendor-channel-path>
-PERSON_CONFIDENCE=0.40
+PERSON_CONFIDENCE=0.35
 PHONE_CONFIDENCE=0.50
 PHONE_DETECTION_INTERVAL=3
-HEAD_POSE_DETECTION_INTERVAL=3
 PHONE_CLASS_ID=67
 DETECTION_IMAGE_SIZE=960
 PHONE_IMAGE_SIZE=512
@@ -464,7 +467,7 @@ models in a separate process, and compare them against the active models.
 New models are **never deployed automatically**: an administrator must
 approve and deploy them from **AI Models** in the dashboard header, and every
 deployment can be rolled back. See
-[docs/CONTINUOUS_LEARNING.md](docs/CONTINUOUS_LEARNING.md) for setup,
+[CONTINUOUS_LEARNING.md](docs/CONTINUOUS_LEARNING.md) for setup,
 settings and limitations.
 
 ## Zones and occupancy limits

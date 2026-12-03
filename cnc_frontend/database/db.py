@@ -142,17 +142,3 @@ def save_camera_credentials(host, username, password):
                updated_at = CURRENT_TIMESTAMP""",
             (host, username, password),
         )
-
-def add_event(machine_id, event_type, details):
-    with connection() as conn:
-        conn.execute("INSERT INTO events (machine_id, event_type, details) VALUES (?, ?, ?)",
-            (machine_id, event_type, details),
-        )
-
-def recent_events(limit=50):
-    with connection() as conn:
-        return [dict(row) for row in conn.execute(
-            """SELECT events.*, machines.name AS machine_name
-               FROM events JOIN machines ON machines.id = events.machine_id
-               ORDER BY events.id DESC LIMIT ?""", (limit,)
-        )]

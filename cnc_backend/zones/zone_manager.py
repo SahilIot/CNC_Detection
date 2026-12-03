@@ -44,11 +44,8 @@ class ZoneManager:
         self.validate_normalized(zones)
         path = self.file_path(camera_id)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(
-                {"zones": zones, "margin_pixels": self.margin_px},
-                f,
-                indent=4,
-            )
+            json.dump({"zones": zones, "margin_pixels": self.margin_px},
+                f,indent=4,)
 
     @staticmethod
     def validate_normalized(zones):
@@ -74,23 +71,6 @@ class ZoneManager:
             polygon = np.asarray(zone, dtype=np.float32).reshape(-1, 1, 2)
             if abs(cv2.contourArea(polygon)) <= 1e-8:
                 raise ValueError(f"Zone {index} must have a non-zero area")
-
-    def masks(self, zones, width, height):
-        result = []
-        for zone in zones:
-            mask = np.zeros((height, width), dtype=np.uint8)
-            cv2.fillPoly(mask, [zone], 255)
-            result.append(mask)
-        return result
-
-    @staticmethod
-    def point_inside(mask, x, y):
-        h, w = mask.shape
-        x = int(x)
-        y = int(y)
-        if x < 0 or x >= w or y < 0 or y >= h:
-            return False
-        return mask[y, x] > 0
 
     @staticmethod
     def person_zone(zones, x1, y1, x2, y2, margin_px=0):

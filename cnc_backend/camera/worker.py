@@ -1,7 +1,6 @@
 import os
 import threading # Allows each camers worker to run independently
 import time
-from typing import Annotated # Measures processing FPS and add small waits
 import cv2 # draws bounding boxes and event annotations
 
 from zones.zone_manager import ZoneManager
@@ -13,9 +12,6 @@ LIVE_JPEG_QUALITY = int(os.getenv("LIVE_JPEG_QUALITY", "80"))
 
 
 class _FairGate:
-    """FIFO limit on how many cameras run inference at once (INFERENCE_CONCURRENCY, 0 = unlimited).
-    Optional: with many cameras on one GPU/CPU, unlimited parallel inference oversubscribes the
-    device and starves capture and web threads; a small limit keeps every camera at its newest frame."""
 
     def __init__(self, limit):
         self.limit = limit
@@ -67,7 +63,6 @@ class CameraWorker(threading.Thread):
         self.renderer = Renderer(config.display_width)
         self.reader = None
         self.zones = None
-        self.zone_masks = None
         self.width = 0
         self.height = 0
         self.fps = 25.0
@@ -87,9 +82,7 @@ class CameraWorker(threading.Thread):
         self.processing_fps = 0.0
         self.startup_ready = threading.Event()
         self.error = None
-        # Live-view bookkeeping. display_seq counts frames that finished processing; the JPEG for a
-        # sequence number is encoded once and shared by every viewer.
-        self.display_seq = 0
+        # Live-view bookkeeping: the JPEG for a frame is encoded once and shared by every viewer.
         self.latest_captured = 0.0       # monotonic capture time of latest_raw
         self.latest_captured_utc = 0.0   # UTC epoch capture time of latest_raw
         self._jpeg = None                # (seq, bytes, meta)
@@ -110,7 +103,11 @@ class CameraWorker(threading.Thread):
         from camera.reader import CameraReader
         self.reader = CameraReader(self.camera_id, self.source)
         self.width, self.height, self.fps = self.reader.width, self.reader.height, self.reader.fps
-        self.zones = self.zone_manager.load(self.camera_id, self.width, self.height)
+        try:
+            self.zones = self.zone_manager.load(self.camera_id, self.width, self.height)
+        except Exception:
+            self.reader.stop()  # do not leak the RTSP connection when saved zones are invalid
+            raise
         expected_zones = getattr(self.config, "zone_count", None)
         if self.zones is not None and expected_zones is not None and len(self.zones) != expected_zones:
             self.reader.stop()
@@ -128,7 +125,6 @@ class CameraWorker(threading.Thread):
         if self.zones is None:
             self.reader.stop()
             raise RuntimeError("Zones must be defined in the dashboard before monitoring starts")
-        self.zone_masks = self.zone_manager.masks(self.zones, self.width, self.height)
         self.safety = SafetyRules(self.camera_id, len(self.zones), self.event_manager, self.config)
         self.latest_raw = frame
         print(f"{self.camera_id}: {self.width}x{self.height} @ {self.fps:.2f} FPS | {len(self.zones)} zone(s)")
@@ -152,23 +148,11 @@ class CameraWorker(threading.Thread):
             persons, inside, self.safety, processing_fps,
         )
 
-    def redraw_zones(self):
-        frame, _, _ = self.reader.get_latest()
-        if frame is None:
-            return
-        zones = self.zone_manager.setup_interactive(self.camera_id, frame)
-        if zones is not None:
-            self.zones = zones
-            self.zone_masks = self.zone_manager.masks(zones, self.width, self.height)
-            self.safety.reset_zones(len(zones))
-
     def _extract_persons(self, detections, video_time):
         persons = []
         for index, det in enumerate(detections):
             track_id = det["id"]
-            # Track IDs can be absent briefly while the tracker initializes.
-            # Negative temporary IDs let SafetyRules retain the detection and
-            # transfer its state when a real tracker ID appears.
+
             if track_id is None:
                 track_id = -(index + 1)
             x1, y1, x2, y2 = map(int, det["box"])
@@ -373,7 +357,6 @@ class CameraWorker(threading.Thread):
                 self.latest_captured = captured or time.monotonic()
                 self.latest_captured_utc = captured_utc or time.time()
                 self.frames_processed_total += 1
-                self.display_seq += 1
 
                 self.processed_frames += 1
                 elapsed = time.perf_counter() - self.fps_counter_start
@@ -395,11 +378,6 @@ class CameraWorker(threading.Thread):
         return value if previous == 0.0 else previous * (1 - weight) + value * weight
 
     def get_jpeg(self, after_seq=-1):
-        """Live-view JPEG of the NEWEST camera frame with the latest detections drawn on it.
-        Returns (jpeg_bytes, frame_number, meta), or None when there is no frame newer than `after_seq`.
-        Live view is decoupled from inference: a slow detector delays the boxes by at most one inference
-        time, never the picture. Encoded at most once per frame however many browsers watch, and never
-        for a frame nobody asked for. Safe to call from any thread."""
         reader = self.reader
         if reader is None:
             return None

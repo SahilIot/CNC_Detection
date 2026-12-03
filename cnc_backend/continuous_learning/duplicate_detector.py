@@ -2,7 +2,6 @@
 import threading
 from collections import deque
 import cv2
-import numpy as np
 
 # Generate an image fingerprint
 def dhash(frame, hash_size=8):
@@ -45,9 +44,3 @@ class DuplicateDetector:
                 camera_id, deque(maxlen=self.history_size)
             ).append(frame_hash)
 
-# Compare two actual images
-def frame_difference(a, b, size=64):
-    def prep(frame):
-        grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
-        return cv2.resize(grey, (size, size), interpolation=cv2.INTER_AREA).astype(np.int16)
-    return float(np.abs(prep(a) - prep(b)).mean())

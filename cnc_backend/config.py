@@ -76,7 +76,6 @@ pose_crop_confidence = float(os.getenv("POSE_CROP_CONFIDENCE", "0.25"))
 pose_crop_image_size = int(os.getenv("POSE_CROP_IMAGE_SIZE", "320"))
 pose_crop_padding = float(os.getenv("POSE_CROP_PADDING", "0.15"))
 person_use_augment = (os.getenv("PERSON_USE_AUGMENT", "false").strip().lower()== "true")
-person_detection_interval = 1
 phone_detection_interval = int(os.getenv("PHONE_DETECTION_INTERVAL", "3"))
 head_pose_hold_seconds = float(os.getenv("HEAD_POSE_HOLD_SECONDS", "1.5"))
 head_down_violation_seconds = float(os.getenv("HEAD_DOWN_VIOLATION_SECONDS", "120"))

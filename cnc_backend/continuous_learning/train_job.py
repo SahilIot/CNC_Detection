@@ -46,7 +46,7 @@ def run_job(services, job_id):
     def update(**fields):
         trainer.update_job(job_id, **fields)
 
-    def handle_term(signum, _frame):
+    def handle_term(_signum, _frame):
         stop_flag.touch()
     signal.signal(signal.SIGTERM, handle_term)
 
