@@ -63,6 +63,10 @@ class UncertaintySignals:
                 if pc is not None and pc < phone_conf + cfg.uncertain_phone_band:
                     triggers.append("uncertain_phone")
             keypoints = person.get("pose_keypoints") or []
+            if not keypoints and person.get("zone") is not None:
+                # The person model found them but the pose stage did not: exactly the image the pose model
+                # needs to learn from.
+                triggers.append("unreliable_pose")
             if keypoints:
                 head = [kp[2] for kp in keypoints[:5]]
                 body = [kp[2] for kp in keypoints]

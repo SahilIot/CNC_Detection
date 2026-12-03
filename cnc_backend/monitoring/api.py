@@ -21,8 +21,9 @@ from pydantic import BaseModel, Field
 
 import config
 from camera.worker import CameraWorker
-from detection.phone_detector import PhoneDetector
+from detection.phone_detector import PhoneDetector, shared_phone_detector
 from detection.pose_detector import PoseDetector
+from detection.cascade_detector import CascadeDetector
 from events.event_manager import EventManager
 from zones.zone_manager import ZoneManager
 
@@ -187,19 +188,33 @@ def live_model_path(task, configured_path):
         return configured_path
 
 
+def build_live_detector(device, half):
+    """The live people detector: person model -> pose model (cascade), or the pose model alone."""
+    pose_path = live_model_path("pose", config.head_pose_model_path)
+    if config.detection_pipeline == "pose":
+        return PoseDetector(pose_path, device, half, config.head_pose_confidence,
+                            config.head_pose_image_size, config.head_pose_keypoint_confidence,
+                            config.head_pose_keypoint_delta)
+    return CascadeDetector(
+        live_model_path("person", config.person_model_path), pose_path, device, half,
+        config.person_confidence, config.person_image_size,
+        config.pose_crop_confidence, config.pose_crop_image_size,
+        config.head_pose_keypoint_confidence, config.head_pose_keypoint_delta,
+        config.pose_crop_padding)
+
+
 def new_detector(task, device, half):
     if task == "phone":
-        return PhoneDetector(live_model_path("phone", config.phone_model_path), device, half,
-                             config.phone_confidence, config.phone_image_size, config.phone_class_id)
-    return PoseDetector(live_model_path("pose", config.head_pose_model_path), device, half,
-                        config.head_pose_confidence, config.head_pose_image_size,
-                        config.head_pose_keypoint_confidence, config.head_pose_keypoint_delta)
+        return shared_phone_detector(live_model_path("phone", config.phone_model_path), device, half,
+                                     config.phone_confidence, config.phone_image_size, config.phone_class_id)
+    return build_live_detector(device, half)
 
 
 def reload_live_models(task):
- 
-    if task not in ("phone", "pose"):
-        return {"note": "The person model is not used by live monitoring; nothing to reload"}
+    if task not in ("phone", "pose", "person"):
+        return {"note": f"Unknown model task {task!r}; nothing to reload"}
+    if task == "person" and config.detection_pipeline == "pose":
+        return {"note": "DETECTION_PIPELINE=pose: the person model is not used by live monitoring; nothing to reload"}
     device, half = choose_device()
     with workers_lock:
         active = [w for w in workers.values() if w.running]
@@ -212,16 +227,20 @@ def reload_live_models(task):
                 if task == "phone":
                     detector.detect_in_person(frame, 0, 0, frame.shape[1], frame.shape[0])
                 else:
-                    detector.model.predict(frame, imgsz=config.head_pose_image_size, device=device,
-                                           half=half, verbose=False)
+                    detector.warmup(frame)
             if task == "phone":
                 worker.phone_detector = detector
             else:
-                worker.pose_detector = detector  # tracker IDs restart for this camera
+                worker.pose_detector = detector  # person + pose are one unit; tracker IDs restart for this camera
             results[worker.camera_id] = "reloaded"
         except Exception as exc:
             logger.exception("Kept the previous %s model on %s", task, worker.camera_id)
             results[worker.camera_id] = f"kept previous model: {exc}"
+    # The replaced models are now unreferenced: free their GPU memory instead of keeping it cached.
+    import gc
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return results
 
 
@@ -234,22 +253,8 @@ def make_worker(request: StartRequest):
     elif request.zone_count < 1:
         raise RuntimeError("At least one work zone is required")
     device, half = choose_device()
-    phone_detector = PhoneDetector(
-        live_model_path("phone", config.phone_model_path),
-        device,half,
-        config.phone_confidence,
-        config.phone_image_size,
-        config.phone_class_id,
-    )
-    pose_detector = PoseDetector(
-        live_model_path("pose", config.head_pose_model_path),
-        device,
-        half,
-        config.head_pose_confidence,
-        config.head_pose_image_size,
-        config.head_pose_keypoint_confidence,
-        config.head_pose_keypoint_delta,
-    )
+    phone_detector = new_detector("phone", device, half)
+    pose_detector = build_live_detector(device, half)
     worker_config = SimpleNamespace()
     for name in dir(config):
         if not name.startswith("_"):

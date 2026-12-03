@@ -102,6 +102,9 @@ class CameraWorker(threading.Thread):
         self.render_to_wire_ms = 0.0     # capture -> JPEG ready
         self.worker_dropped = 0          # frames the reader produced that inference never saw
         self.frames_processed_total = 0
+        self.person_ms = 0.0             # stage 1 (person model) time, EMA
+        self.pose_ms = 0.0               # stage 2 (pose on crops) time, EMA
+        self.pose_coverage = 1.0         # share of detected people that got a pose, EMA
 
     def prepare(self): #prepares one camera before the worker starts processing frames
         from camera.reader import CameraReader
@@ -162,44 +165,28 @@ class CameraWorker(threading.Thread):
             self.zone_masks = self.zone_manager.masks(zones, self.width, self.height)
             self.safety.reset_zones(len(zones))
 
-    def _extract_persons(self, results, video_time):
+    def _extract_persons(self, detections, video_time):
         persons = []
-        if not results or len(results) == 0:
-            return persons
-        result = results[0]
-        boxes = result.boxes
-        keypoints = result.keypoints
-        if boxes is None or len(boxes) == 0 or keypoints is None:
-            return persons
-        xyxy = boxes.xyxy.cpu().numpy()
-        ids = boxes.id.int().cpu().tolist() if boxes.id is not None else [None] * len(xyxy)
-        confs = boxes.conf.cpu().numpy().tolist() if boxes.conf is not None else [0.0] * len(xyxy)
-        pose_points = keypoints.xy.cpu().numpy()
-        pose_confidences = (
-            keypoints.conf.cpu().numpy()
-            if keypoints.conf is not None
-            else None
-        )
-        for index, (box, track_id, confidence) in enumerate(zip(xyxy, ids, confs)):
-            # Track IDs can be absent briefly while BoT-SORT initializes.
+        for index, det in enumerate(detections):
+            track_id = det["id"]
+            # Track IDs can be absent briefly while the tracker initializes.
             # Negative temporary IDs let SafetyRules retain the detection and
             # transfer its state when a real tracker ID appears.
             if track_id is None:
                 track_id = -(index + 1)
-            x1, y1, x2, y2 = map(int, box)
-            point_confidences = (
-                pose_confidences[index]
-                if pose_confidences is not None
-                else [0.0] * len(pose_points[index])
-            )
+            x1, y1, x2, y2 = map(int, det["box"])
+            confidence = det["confidence"]
+            pose_xy = det["keypoints"]
+            point_confidences = det["keypoint_conf"]
+            if pose_xy is None:
+                # Person found by the person model but no pose for them in this frame.
+                pose_xy, point_confidences = [], []
             pose_keypoints = [
                 (float(point[0]), float(point[1]), float(point_confidence))
-                for point, point_confidence in zip(
-                    pose_points[index], point_confidences
-                )
+                for point, point_confidence in zip(pose_xy, point_confidences)
             ]
             head_down = self.pose_detector.head_down_from_keypoints(
-                pose_points[index],
+                pose_xy,
                 point_confidences,
                 y2 - y1,
                 self.config.head_pose_keypoint_confidence,
@@ -308,13 +295,20 @@ class CameraWorker(threading.Thread):
                 self.age_at_start_ms = self._ema(self.age_at_start_ms, (started - captured) * 1000.0)
             with _inference_gate:
                 inference_started = time.monotonic()
-                results = self.pose_detector.track(
+                detections = self.pose_detector.detect(
                     frame,
                     self.config.person_tracker_config,
                     self.config.person_use_augment,
                 )
                 self.inference_ms = self._ema(self.inference_ms, (time.monotonic() - inference_started) * 1000.0)
-            persons = self._extract_persons(results, video_time)
+            timing = getattr(self.pose_detector, "last_timing", None)
+            if timing:
+                self.person_ms = self._ema(self.person_ms, timing["person_ms"])
+                self.pose_ms = self._ema(self.pose_ms, timing["pose_ms"])
+            if detections:
+                with_pose = sum(1 for d in detections if d["keypoints"] is not None)
+                self.pose_coverage = self.pose_coverage * 0.9 + 0.1 * (with_pose / len(detections))
+            persons = self._extract_persons(detections, video_time)
             self._check_phones(frame, persons, video_time, frame_number)
             persons, inside, events = self.safety.update(persons,video_time,len(self.zones))
 
@@ -448,6 +442,9 @@ class CameraWorker(threading.Thread):
             "detections_age_ms": None if detections_age is None else round(detections_age),
             "frame_age_at_inference_ms": round(self.age_at_start_ms),
             "inference_ms": round(self.inference_ms, 1),
+            "person_ms": round(self.person_ms, 1),
+            "pose_ms": round(self.pose_ms, 1),
+            "pose_coverage": round(self.pose_coverage, 3),
             "encode_ms": round(self.encode_ms, 1),
             "capture_to_jpeg_ms": round(self.render_to_wire_ms),
             "stream_lag_s": lag,

@@ -38,7 +38,7 @@ def build_services(cfg, root=None, start_threads=True):
     )
     if start_threads:
         versions = {}
-        for task in ("phone", "pose"):
+        for task in ("person", "phone", "pose"):
             production = registry.production(task)
             versions[task] = f"v{production['version']}" if production else None
         services.collector = Collector(db, cfg, storage, model_versions=versions)

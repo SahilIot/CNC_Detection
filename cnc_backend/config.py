@@ -59,7 +59,7 @@ if not cameras:
             cameras[f"camera_{index:02d}"] = source
 
 person_model_path = str(model_path)
-person_confidence = float(os.getenv("PERSON_CONFIDENCE", "0.40"))
+person_confidence = float(os.getenv("PERSON_CONFIDENCE", "0.35"))
 phone_confidence = float(os.getenv("PHONE_CONFIDENCE", "0.50"))
 head_pose_confidence = float(os.getenv("HEAD_POSE_CONFIDENCE", "0.35"))
 head_pose_keypoint_confidence = float(os.getenv("HEAD_POSE_KEYPOINT_CONFIDENCE", "0.25"))
@@ -73,6 +73,14 @@ detection_image_size = int(os.getenv("DETECTION_IMAGE_SIZE",
 person_image_size = detection_image_size
 phone_image_size = int(os.getenv("PHONE_IMAGE_SIZE", "512"))
 head_pose_image_size = detection_image_size
+# Live pipeline: "cascade" = person model finds/tracks people, then the pose model runs on each person
+# crop; "pose" = the old single-stage mode (pose model alone).
+detection_pipeline = os.getenv("DETECTION_PIPELINE", "cascade").strip().lower()
+if detection_pipeline not in ("cascade", "pose"):
+    detection_pipeline = "cascade"
+pose_crop_confidence = float(os.getenv("POSE_CROP_CONFIDENCE", "0.25"))
+pose_crop_image_size = int(os.getenv("POSE_CROP_IMAGE_SIZE", "320"))
+pose_crop_padding = float(os.getenv("POSE_CROP_PADDING", "0.15"))
 person_use_augment = (os.getenv("PERSON_USE_AUGMENT", "false").strip().lower()== "true")
 person_detection_interval = 1
 phone_detection_interval = int(os.getenv("PHONE_DETECTION_INTERVAL", "3"))

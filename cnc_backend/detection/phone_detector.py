@@ -1,6 +1,16 @@
 import threading
 from ultralytics import YOLO
 
+from detection.shared import SharedModelCache, file_signature
+
+_phone_cache = SharedModelCache()
+
+
+def shared_phone_detector(model_path, device, half, confidence, image_size, class_id):
+    """One phone model for all cameras (detect_in_person already serialises predict with a lock)."""
+    key = (file_signature(model_path), str(device), bool(half), confidence, image_size, class_id)
+    return _phone_cache.get(key, lambda: PhoneDetector(model_path, device, half, confidence, image_size, class_id))
+
 class PhoneDetector:
     def __init__(self, model_path, device, half, confidence, image_size, class_id):
         self.model = YOLO(model_path)

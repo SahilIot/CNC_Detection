@@ -108,7 +108,7 @@
     });
   }
 
-  // ---------------------------------------------------------------- tabs
+  // tabs
   let currentTab = "overview";
   const loaders = {};
   function showTab(name) {
@@ -120,7 +120,7 @@
   }
   $$(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
-  // ---------------------------------------------------------------- A. overview
+  //  A. overview
   // full=false (periodic refresh) leaves the camera settings table alone so
   // values being typed are not overwritten.
   loaders.overview = async (full = true) => {
@@ -164,7 +164,7 @@
 
     $("#ov-models").innerHTML = TASKS.map((t) => {
       const p = ov.production[t];
-      const note = t === "person" ? `<div class="muted-sm">Not used by live monitoring (people come from the pose model).</div>` : "";
+      const note = t === "person" ? `<div class="muted-sm">Used live as stage 1: finds and tracks people, then the pose model runs on each person.</div>` : "";
       return `<div style="margin-bottom:8px"><b>${TASK_LABEL[t]}</b> &middot; ${p ? `v${p.version} ${badge("production", "Active")} <span class="muted-sm">${esc((p.path || "").split("/").pop())}</span>` : `<span class="muted">not configured</span>`}${note}</div>`;
     }).join("");
     const st = ov.settings;
@@ -193,7 +193,7 @@
     loaders.overview();
   }));
 
-  // ---------------------------------------------------------------- B. review list
+  //  B. review list
   const review = { items: [], total: 0, offset: 0, limit: 48, index: -1 };
   const filterForm = $("#review-filters");
   function filters() {
@@ -243,7 +243,7 @@
   $("#bulk-approve").addEventListener("click", () => guarded(() => bulk("approve")));
   $("#bulk-reject").addEventListener("click", () => guarded(() => bulk("reject")));
 
-  // ---------------------------------------------------------------- B. editor
+  //  B. editor
   const canvas = $("#editor-canvas");
   const ctx = canvas.getContext("2d");
   const SKELETON = [[15, 13], [13, 11], [16, 14], [14, 12], [11, 12], [5, 11], [6, 12], [5, 6], [5, 7], [6, 8], [7, 9], [8, 10], [1, 2], [0, 1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6]];
@@ -533,7 +533,7 @@
   });
   window.addEventListener("beforeunload", (e) => { if (editor.dirty) { e.preventDefault(); e.returnValue = ""; } });
 
-  // ---------------------------------------------------------------- C. datasets
+  // C. datasets
   let datasetsCache = { tasks: {}, versions: [] };
   loaders.datasets = async () => {
     datasetsCache = await api("datasets");
@@ -584,7 +584,7 @@
     });
   });
 
-  // ---------------------------------------------------------------- D. training
+  // D. training
   const trainForm = $("#train-form");
   let detailJob = null;
   function fillDatasetSelect() {
@@ -677,7 +677,7 @@
     $("#tr-jobs").appendChild(b); b.click(); b.remove();
   });
 
-  // ---------------------------------------------------------------- E. comparison
+  //  E. comparison
   let compareSelect = null;
   let modelsCache = null;
   loaders.compare = async () => {
@@ -738,7 +738,7 @@
   function bindToDeploy() { const b = $("#cmp-to-deploy"); if (b) b.onclick = () => showTab("deploy"); }
   function datasetLabel(id) { const d = datasetsCache.versions.find((x) => x.id === id); return d ? `v${d.version}` : id ? `#${id}` : "–"; }
 
-  // ---------------------------------------------------------------- F. deployment
+  // F. deployment
   loaders.deploy = async () => {
     modelsCache = await api("models");
     if (!datasetsCache.versions.length) datasetsCache = await api("datasets");
@@ -748,7 +748,7 @@
       const prev = p && p.previous_version_id ? byId[p.previous_version_id] : null;
       return `<section class="panel"><h2>${TASK_LABEL[t]}</h2>
         ${p ? `<p style="margin:8px 0">Active: <b>v${p.version}</b> ${badge("production", "Active")}<br><span class="muted-sm">${esc((p.path || "").split("/").pop())} · since ${fmtDate(p.deployed_at || p.created_at)}</span></p>` : `<p class="muted">No model configured.</p>`}
-        ${t === "person" ? `<p class="muted-sm">Not used by live monitoring; people are detected by the pose model.</p>` : ""}
+        ${t === "person" ? `<p class="muted-sm">Used live as stage 1: finds and tracks people, then the pose model runs on each person.</p>` : ""}
         ${prev && modelsCache.rollback_enabled ? `<button class="secondary btn-sm" data-rollback="${t}" data-prev="${prev.version}">Roll back to v${prev.version}</button>` : `<span class="muted-sm">No previous version to roll back to.</span>`}</section>`;
     }).join("");
     const candidates = modelsCache.versions.filter((v) => v.version > 0 && v.status !== "production");
@@ -810,14 +810,14 @@
     return ` – reloaded on ${ok}/${entries.length} running camera(s)`;
   }
 
-  // ---------------------------------------------------------------- audit
+  //  audit
   loaders.audit = async () => {
     const rows = await api("audit?limit=300");
     $("#audit-rows").innerHTML = rows.length ? rows.map((r) => `<tr><td>${fmtDate(r.created_at)}</td><td>${esc(r.actor)}</td><td>${esc(r.action)}</td><td>${esc(r.target || "")}</td>
       <td class="muted-sm">${esc(r.detail ? JSON.stringify(r.detail).slice(0, 160) : "")}</td></tr>`).join("") : `<tr><td colspan="5" class="muted">Nothing recorded yet.</td></tr>`;
   };
 
-  // ---------------------------------------------------------------- live updates (WebSocket)
+  //  live updates (WebSocket)
   // Replaces the old 4-second timer-based refresh. The backend pushes a message
   // when training, a model, or image collection changes; this page then updates
   // only what is affected. REST is still used to load full tables on demand.

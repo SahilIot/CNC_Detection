@@ -18,12 +18,12 @@ def from_live_predictions(persons, phone_class_id, keypoint_threshold, model_ver
     for person in persons or []:
         box = [float(person["x1"]), float(person["y1"]), float(person["x2"]), float(person["y2"])]
         confidence = person.get("confidence")
-        # People are detected by the pose model, so person boxes and pose
-        # annotations share the same box.
+        # Live monitoring is a cascade: the person model finds the person, the pose model adds keypoints
+        # inside that box, so each suggestion carries the version of the model that produced it.
         suggestions.append({
             "task": "person", "class_id": PERSON_CLASS_ID, "box": box,
             "confidence": confidence, "keypoints": None,
-            "model_version": model_versions.get("pose"),
+            "model_version": model_versions.get("person"),
         })
         keypoints = person.get("pose_keypoints")
         if keypoints:
@@ -71,33 +71,37 @@ class PreAnnotator:
     def annotate(self, frame, tasks=("person", "phone", "pose")):
         suggestions = []
         with self._lock:
-            if "pose" in tasks or "person" in tasks:
+            if "person" in tasks:
+                result = self._model("person").predict(
+                    frame, conf=self.person_conf, classes=[PERSON_CLASS_ID],
+                    imgsz=self.image_size, device=self.device, half=self.half, verbose=False,
+                )[0]
+                if result.boxes is not None:
+                    for box, conf in zip(result.boxes.xyxy.cpu().numpy(), result.boxes.conf.cpu().numpy()):
+                        suggestions.append({"task": "person", "class_id": PERSON_CLASS_ID,
+                                            "box": [float(v) for v in box], "confidence": float(conf),
+                                            "keypoints": None, "model_version": "production"})
+            if "pose" in tasks:
                 result = self._model("pose").predict(
                     frame, conf=self.person_conf, classes=[PERSON_CLASS_ID],
                     imgsz=self.image_size, device=self.device, half=self.half, verbose=False,
                 )[0]
                 boxes = result.boxes
                 kps = result.keypoints
-                if boxes is not None:
+                if boxes is not None and kps is not None:
                     xyxy = boxes.xyxy.cpu().numpy()
                     confs = boxes.conf.cpu().numpy()
-                    kp_xy = kps.xy.cpu().numpy() if kps is not None else None
-                    kp_conf = kps.conf.cpu().numpy() if kps is not None and kps.conf is not None else None
+                    kp_xy = kps.xy.cpu().numpy()
+                    kp_conf = kps.conf.cpu().numpy() if kps.conf is not None else None
                     for i, box in enumerate(xyxy):
-                        box = [float(v) for v in box]
-                        if "person" in tasks:
-                            suggestions.append({"task": "person", "class_id": PERSON_CLASS_ID,
-                                                "box": box, "confidence": float(confs[i]),
-                                                "keypoints": None, "model_version": "production"})
-                        if "pose" in tasks and kp_xy is not None:
-                            points = [
-                                (p[0], p[1], kp_conf[i][j] if kp_conf is not None else 1.0)
-                                for j, p in enumerate(kp_xy[i])
-                            ]
-                            suggestions.append({"task": "pose", "class_id": PERSON_CLASS_ID,
-                                                "box": box, "confidence": float(confs[i]),
-                                                "keypoints": keypoints_to_yolo(points, self.keypoint_threshold),
-                                                "model_version": "production"})
+                        points = [
+                            (p[0], p[1], kp_conf[i][j] if kp_conf is not None else 1.0)
+                            for j, p in enumerate(kp_xy[i])
+                        ]
+                        suggestions.append({"task": "pose", "class_id": PERSON_CLASS_ID,
+                                            "box": [float(v) for v in box], "confidence": float(confs[i]),
+                                            "keypoints": keypoints_to_yolo(points, self.keypoint_threshold),
+                                            "model_version": "production"})
             if "phone" in tasks:
                 result = self._model("phone").predict(
                     frame, conf=self.phone_conf, classes=[self.phone_class_id],
